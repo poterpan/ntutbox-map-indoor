@@ -83,7 +83,7 @@ interface IndoorLayer {
   setOccupancy(o: Occupancy | null): boolean;  // 0.12 改材質色；教室集合變了才重建（回傳 true）
   setHoveredFloor(floorId | null): void;    // stack 模式 hover 淡化（現在的 setStackHover）
   setHovered(key | null): void;
-  setSelected(key | null): void;            // 新視覺（輪廓＋微染）；viewer 0.12 不呼叫
+  setSelected(key | null): void;            // 新視覺（輪廓＋微染）；viewer 只在 showSelection: true 時呼叫（嵌入頁）
   setEmissive(k: number): void;             // 0..1，emissive = 顏色 × k；室外夜間讓狀態色仍讀得出來
   buildingBox(id) / floorBox(id, floorId) / roomBox(key): THREE.Box3 | null;   // 世界座標、依目前 presentation 的落地版面
   floors(id): FloorStats[];

@@ -56,6 +56,7 @@ function optionsFor(config, data) {
     spaceLabel,
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
+    showSelection: true,
   };
 }
 

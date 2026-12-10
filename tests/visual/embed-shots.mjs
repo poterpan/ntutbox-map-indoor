@@ -146,6 +146,20 @@ try {
   await expectOk('focusRoom', { room: 'CB/4F/414', animated: false });
   await waitEvent(e => e.type === 'view' && e.level === 'floor' && e.building === 'CB' && e.floor === '4F', 'focusRoom floor view');
   await extra('focus-cb-414-bottom-inset');
+  // focusRoom then a timetable that changes the room set (rebuilds the building): still centred and selected.
+  await expectOk('setOccupancy', { rooms: null });
+  await expectOk('showCampus', { animated: false });
+  await expectOk('focusRoom', { room: 'CB/4F/408', animated: false });
+  await expectOk('setOccupancy', { rooms });
+  await extra('focus-then-occupancy');
+  const at = await frame.locator('.label').evaluateAll(els => {
+    const el = els.find(e => e.textContent === '408' && getComputedStyle(e).opacity === '1');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  // Visible area with the 320 px bottom inset: 390 × 524, centre (195, 262).
+  if (!at || Math.abs(at.x - 195) > 30 || Math.abs(at.y - 262) > 30) failures.push(`408 not centred after setOccupancy: ${JSON.stringify(at)}`);
   await expectOk('setSelection', { room: null });
   const bad = await call('focusRoom', { room: 'A3T/9F/999' });
   if (bad?.code !== 'unknown-floor') failures.push(`focusRoom unknown floor → ${JSON.stringify(bad)}`);

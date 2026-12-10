@@ -163,6 +163,8 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   models?: ModelSource | null;
   /** false: no floor rail or compass, for a host with its own floor and heading controls. Default true. */
   chrome?: boolean;
+  /** Draw the selected room (the layer's outline + tint). Default false: the course site shows a card instead. */
+  showSelection?: boolean;
   /** Stage and campus white-model colours (hex), merged over the defaults: a dark theme. */
   colors?: Partial<{ bg: number; ground: number; campus: number; campusSide: number; selected: number; selectedSide: number }> | null;
   /** Indoor palette, passed to the layer. */

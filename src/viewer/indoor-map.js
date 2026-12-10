@@ -33,6 +33,7 @@ const opts = {
   getInsets: null,         // () => { top, right, bottom, left } px covered by host UI over the canvas
   models: null,            // campusModelSource(): 3D building models replacing the white model where available
   chrome: true,            // false: no floor rail or compass (a host that has its own floor and heading controls)
+  showSelection: false,    // true: the selected room gets the layer's outline + tint (hosts without a room card on the map)
   colors: null,            // stage / campus white-model colours, merged over COLORS (a dark theme)
   palette: null,           // indoor palette, passed to the layer (IndoorPalette)
   badgeText: null,         // layer hooks, passed through (docs/LAYER.md): floor badge text,
@@ -220,7 +221,9 @@ function setOccupancy(value) {
   if (!started || !layer.isLoaded(buildingId)) return;
   if (rebuilt) {
     const view = currentView, floor = focusFloor;
-    if (view === 'floor3d' && hasFloor(floor)) showFloor(floor, { animate: false });
+    // Single floor: same layout and camera (the user's pan / zoom and the selection stay). The overview's floor
+    // list can change with the room set, so it is laid out and framed again.
+    if (view === 'floor3d' && hasFloor(floor)) { present('floor', floor, false); updateChrome(); }
     else if (view === 'stacked') showOverview({ animate: false });
     else emit('onViewChange', viewInfo());
   } else {
@@ -1245,6 +1248,7 @@ function showRoomSheet(key) {
   const info = layer.room(key);
   if (!info) return;
   selectedRoom = info;
+  if (opts.showSelection) layer.setSelected(key);
   emit('onRoomSelect', selectedRoom);
 }
 function isSheetOpen() {
@@ -1253,6 +1257,7 @@ function isSheetOpen() {
 function hideRoomSheet() {
   if (!selectedRoom) return;
   selectedRoom = null;
+  if (opts.showSelection) layer.setSelected(null);
   emit('onRoomSelect', null);
 }
 
