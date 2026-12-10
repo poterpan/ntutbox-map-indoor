@@ -160,6 +160,17 @@ try {
   });
   // Visible area with the 320 px bottom inset: 390 × 524, centre (195, 262).
   if (!at || Math.abs(at.x - 195) > 30 || Math.abs(at.y - 262) > 30) failures.push(`408 not centred after setOccupancy: ${JSON.stringify(at)}`);
+  // A timetable with only that floor's rooms moves the floor in the layout: the camera must follow.
+  await expectOk('setOccupancy', { rooms: null });
+  await expectOk('showBuilding', { building: 'CB', floor: '4F', animated: false });
+  const cb4 = Object.fromEntries(Object.entries(rooms).filter(([k]) => k.startsWith('CB/4F/')));
+  await expectOk('setOccupancy', { rooms: cb4 });
+  await extra('cb-4f-then-floor-occupancy');
+  const shown = await frame.locator('.label').evaluateAll(els => els.filter(e => getComputedStyle(e).opacity === '1').map(e => {
+    const r = e.getBoundingClientRect();
+    return r.x + r.width / 2 >= 0 && r.x + r.width / 2 <= 390 && r.y + r.height / 2 >= 0 && r.y + r.height / 2 <= 524;
+  }).filter(Boolean).length);
+  if (shown < 7) failures.push(`CB 4F after a floor-only timetable: only ${shown} labels in the visible area`);
   await expectOk('setSelection', { room: null });
   const bad = await call('focusRoom', { room: 'A3T/9F/999' });
   if (bad?.code !== 'unknown-floor') failures.push(`focusRoom unknown floor → ${JSON.stringify(bad)}`);

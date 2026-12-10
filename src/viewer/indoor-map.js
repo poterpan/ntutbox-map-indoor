@@ -221,9 +221,9 @@ function setOccupancy(value) {
   if (!started || !layer.isLoaded(buildingId)) return;
   if (rebuilt) {
     const view = currentView, floor = focusFloor;
-    // Single floor: same layout and camera (the user's pan / zoom and the selection stay). The overview's floor
-    // list can change with the room set, so it is laid out and framed again.
-    if (view === 'floor3d' && hasFloor(floor)) { present('floor', floor, false); updateChrome(); }
+    // Single floor: the selection and the user's pan / zoom / rotation stay. The floor's height in the layout can
+    // move (it depends on which floors have rooms), so the camera follows the canonical framing's shift.
+    if (view === 'floor3d' && hasFloor(floor)) relayoutFloorKeepingCamera(floor);
     else if (view === 'stacked') showOverview({ animate: false });
     else emit('onViewChange', viewInfo());
   } else {
@@ -444,6 +444,21 @@ function showFloor(floorId, { animate = true } = {}) {
   aimSun(box.getCenter(new THREE.Vector3()), focusY);
   updateChrome();
   goToPose(computeFit(box, 'floor3d'), animate, { locked: animate });
+}
+
+function relayoutFloorKeepingCamera(floorId) {
+  const before = fittedPose?.target.clone() ?? null;
+  const cur = { target: viewState.target.clone(), heading: viewState.heading, tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: viewState.zoom, userAdjusted: viewState.userAdjusted };
+  present('floor', floorId, false);
+  const box = layer.floorBox(buildingId, floorId);
+  aimSun(box.getCenter(new THREE.Vector3()), focusY);
+  updateChrome();
+  const fit = computeFit(box, 'floor3d');
+  goToPose(fit, false); // new canonical pose (fittedPose)
+  if (!before) return;
+  viewState.target.copy(cur.target).add(fit.target.clone().sub(before));
+  Object.assign(viewState, { heading: cur.heading, tilt: cur.tilt, orthoHeight: cur.orthoHeight, zoom: cur.zoom, userAdjusted: cur.userAdjusted });
+  updateCamera();
 }
 
 // Hovering (or pressing, on touch) a floor in the overview keeps it solid and fades the others.
