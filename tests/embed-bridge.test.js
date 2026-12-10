@@ -13,10 +13,10 @@ const VIEW = { campus: 'campus', overview: 'overview', floor: 'floor' };
 function fakeEngine({ refuse = 0 } = {}) {
   const maps = [];
   const createMap = (container, opts) => {
-    const state = { view: VIEW[opts.initialView] ?? 'overview', building: opts.initialBuilding, floor: null, selected: null };
+    const state = { view: VIEW[opts.initialView] ?? 'overview', building: opts.initialBuilding, floor: null, selected: null, rotated: false };
     const calls = [];
     let refusals = refuse;
-    const info = () => ({ view: state.view, building: state.building, floor: state.floor, floors: [] });
+    const info = () => ({ view: state.view, building: state.building, floor: state.floor, rotated: state.rotated, floors: [] });
     const map = {
       opts, calls, state, destroyed: false,
       ready: Promise.resolve().then(() => opts.onViewChange(info())),
@@ -41,6 +41,8 @@ function fakeEngine({ refuse = 0 } = {}) {
       setOccupancy: o => { calls.push(['setOccupancy', o]); if (state.selected) opts.onRoomSelect({ key: state.selected, buildingId: state.building }); },
       clearSelection: () => { calls.push(['clearSelection']); if (state.selected) { state.selected = null; opts.onRoomSelect(null); } },
       refreshInsets: () => calls.push(['refreshInsets']),
+      resetHeading: o => { calls.push(['resetHeading', o]); state.rotated = false; opts.onViewChange(info()); },
+      rotate: () => { state.rotated = true; opts.onViewChange(info()); }, // a two-finger twist
       getView: info,
       destroy: () => { map.destroyed = true; },
       // what a user's tap does inside the engine
@@ -76,7 +78,7 @@ test('start: ready after the first frame, then the campus view', async () => {
   await bridge.start();
   assert.deepEqual(posted, [
     { type: 'ready', bundleVersion: '1.20261211.50309', engineVersion: '0.13.0', bridgeMajor: 1 },
-    { type: 'view', level: 'campus' },
+    { type: 'view', level: 'campus', rotated: false },
   ]);
   assert.equal(map().opts.initialView, 'campus');
   assert.equal(map().opts.initialBuilding, 'A3T');
@@ -153,7 +155,7 @@ test('focusRoom: flies, centres and selects without echoing a select; taps do ec
   assert.deepEqual(await api.focusRoom({ room: 'CB/4F/414', animated: false }), { ok: true });
   assert.deepEqual(map().calls.find(c => c[0] === 'selectRoom'), ['selectRoom', 'CB/4F/414', { animate: false, center: true }]);
   assert.equal(posted.filter(m => m.type === 'select').length, 0);
-  assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'CB', floor: '4F' });
+  assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'CB', floor: '4F', rotated: false });
   map().tapRoom('CB/4F/415');
   assert.deepEqual(posted.at(-1), { type: 'select', room: 'CB/4F/415', building: 'CB' });
   assert.deepEqual(await api.focusRoom({ room: 'CB/4F/999' }), { ok: false, code: 'unknown-room' });
@@ -227,7 +229,7 @@ test('configure: insets refresh the framing; colour scheme or locale rebuilds th
   assert.deepEqual(optionsSeen.at(-1), { colorScheme: 'dark', locale: 'en', insets: { top: 0, right: 0, bottom: 300, left: 0 } });
   assert.equal(map().opts.palette, 'dark');
   assert.equal(map().opts.initialBuilding, 'CB');
-  assert.deepEqual(map().state, { view: 'floor', building: 'CB', floor: '4F', selected: 'CB/4F/414' });
+  assert.deepEqual(map().state, { view: 'floor', building: 'CB', floor: '4F', selected: 'CB/4F/414', rotated: false });
   assert.equal(posted.length, before, 'the rebuilt map is where the app already knows it is: no events');
   assert.deepEqual(await api.configure({ colorScheme: 'dark' }), { ok: true });
   assert.equal(engine.maps.length, 2, 'same scheme: no rebuild');
@@ -242,4 +244,18 @@ test('dispose releases the engine; later calls resolve disposed', async () => {
   assert.ok(map().destroyed);
   assert.deepEqual(await api.showCampus({}), { ok: false, code: 'disposed' });
   assert.deepEqual(await api.dispose(), { ok: true });
+});
+
+test('rotation: view events carry rotated; resetHeading turns back (no-op when not rotated)', async () => {
+  const { bridge, api, posted, map } = setup();
+  await bridge.start();
+  await api.showBuilding({ building: 'A3T', floor: '2F' });
+  assert.deepEqual(await api.resetHeading({ animated: false }), { ok: true });
+  assert.ok(!map().calls.some(c => c[0] === 'resetHeading'), 'not rotated: nothing to do');
+  map().rotate();
+  assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'A3T', floor: '2F', rotated: true });
+  assert.deepEqual(await api.resetHeading({ animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['resetHeading', { animate: false }]);
+  assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'A3T', floor: '2F', rotated: false });
+  await assert.rejects(api.resetHeading({ animated: 1 }), BridgeArgumentError);
 });

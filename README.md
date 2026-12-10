@@ -37,7 +37,7 @@ const map = createIndoorMap(el, {
 map.setOccupancy(new Map([['A3T/5F/505', { status: 'free', code: '62', capacity: 50, freeUntil: '15:10' }]]));
 await map.setView({ building: 'CB', view: 'floor', floor: '3F' }); // false = 被拒絕（飛行中等），之後重試
 await map.selectRoom('CB/3F/322');                                  // 清單點教室 → 地圖飛過去並選取（{ center: true }：落地後置中）
-map.enterBuilding('AM'); map.resetView(); map.clearSelection(); map.getView();
+map.enterBuilding('AM'); map.resetView(); map.resetHeading(); map.clearSelection(); map.getView(); // getView().rotated：轉離正門朝下／北朝上
 map.refreshInsets();  // 底部面板升起等遮擋改變後：選中的教室被蓋住就平移回可見區，否則重新取景（使用者沒移動過時）
 // 樓層列換層（點、程式、第一次打開）時會把目前那層捲進可見範圍（只捲樓層列，不捲頁面）
 map.destroy();  // 取消 rAF、移除所有 listener、釋放 WebGL context

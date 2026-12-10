@@ -112,6 +112,20 @@ try {
   // A tap on a room label's spot selects that room (select{room}).
   console.log('tap', JSON.stringify(await tapUntil('.label.available', 0, e => e.type === 'select' && e.room, 'room select')));
 
+  // Rotating the floor (shift-drag on desktop) flips view.rotated; resetHeading turns it back.
+  const fb = await frameEl.boundingBox();
+  await page.keyboard.down('Shift');
+  await page.mouse.move(fb.x + 200, fb.y + 600);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(fb.x + 200 + i * 15, fb.y + 600, { steps: 2 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await waitEvent(e => e.type === 'view' && e.level === 'floor' && e.rotated === true, 'rotated view', 5000).catch(err => failures.push(err.message));
+  await expectOk('resetHeading', { animated: true });
+  await page.waitForTimeout(900);
+  const lastView = (await events()).filter(e => e.type === 'view').at(-1);
+  if (lastView?.rotated !== false) failures.push(`after resetHeading the last view is ${JSON.stringify(lastView)}`);
+
   await expectOk('configure', { colorScheme: 'dark' });
   await shot('5-dark-floor-occupancy');
 

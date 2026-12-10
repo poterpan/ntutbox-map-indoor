@@ -48,6 +48,7 @@ const CALLS = {
   showCampus: () => ['showCampus', { animated: animated() }],
   showBuilding: () => ['showBuilding', { building: $('building').value.trim(), floor: $('floor').value.trim() || null, animated: animated() }],
   focusRoom: () => ['focusRoom', { room: $('room').value.trim(), animated: animated() }],
+  resetHeading: () => ['resetHeading', { animated: animated() }],
   setOccupancy: () => ['setOccupancy', { rooms: occupancyRooms() }],
   clearOccupancy: () => ['setOccupancy', { rooms: null }],
   setSelection: () => ['setSelection', { room: $('room').value.trim() }],

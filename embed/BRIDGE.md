@@ -90,6 +90,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 | `showCampus` | `{animated?=true}` | 校園層 | `not-loaded` `busy` |
 | `showBuilding` | `{building, floor?: string\|null, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
+| `resetHeading` | `{animated?=true}` | 使用者旋轉過（`view.rotated` 為 true）時轉回標準方向：單層正門朝下、校園北朝上，位置與縮放不變。落地後送 `view{rotated:false}`；沒旋轉時什麼都不做 | `not-loaded` |
 | `setOccupancy` | `{rooms: {[room]: "free"\|"soon"\|"busy"\|"unknown"} \| null}` | 只重新上色（房間集合改變時重建該棟幾何，視圖不動）；`null` 清除。地圖重建（configure）後會沿用 | — |
 | `setSelection` | `{room: string\|null}` | 只在目前顯示的那一層上標示選取，不移動地圖；`null` 清除。要移動用 `focusRoom` | `not-visible`（該間不在目前顯示的層） `unknown-room` `not-loaded` |
 | `dispose` | — | 停止繪圖、移除監聽、釋放 WebGL context。之後所有方法回 `{ok:false, code:"disposed"}` | — |
@@ -110,13 +111,15 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 | type | 欄位 | 時機 |
 |---|---|---|
 | `ready` | `bundleVersion, engineVersion, bridgeMajor` | 頁面載入、畫出第一幀後一次，不等資料（見下） |
-| `view` | `level:"campus"\|"building"\|"floor"`，`building`（非校園時），`floor`（單層時） | 層級、大樓或樓層改變，不論是使用者手勢（縮放進出、點樓層、點空白退回）還是指令造成；相同內容不重送 |
-| `select` | `room: string\|null, building: string\|null` | 使用者點到教室（`{room, building}`）；選取消失（`{room:null, building:null}`：點掉，或因換層、回整棟、回校園而清掉，不論是手勢還是指令造成）；校園層被標示的大樓改變（`{room:null, building}`：點一下、放大到「準備進入」、從大樓退回校園時落在原本那棟） |
+| `view` | `level:"campus"\|"building"\|"floor"`，`building`（非校園時），`floor`（單層時），`rotated: bool` | 層級、大樓、樓層或旋轉狀態改變，不論是使用者手勢（縮放進出、點樓層、點空白退回、雙指旋轉）還是指令造成；相同內容不重送。第一個 `view` 也代表資料已到齊、地圖畫好 |
+| `select` | `room: string\|null, building: string\|null` | 使用者造成的選取改變。使用者點到教室（`{room, building}`）；選取消失（`{room:null, building:null}`：點掉，或因換層、回整棟、回校園而清掉，不論是手勢還是指令造成）；校園層被標示的大樓改變（`{room:null, building}`：點一下、放大到「準備進入」、從大樓退回校園時落在原本那棟） |
 | `error` | `code, message, fatal` | 見錯誤碼表 |
 
 - **指令直接造成的選取不回送 `select`**（`focusRoom`、`setSelection` 的選取與清除、重建後恢復選取）：App 自己發的指令，它已經知道。
   但導覽指令（`showBuilding`、`showCampus`）順帶清掉選取時會送 `{room:null}`，App 的教室卡片要跟著收。
   `setOccupancy` 後選取仍在也不重送。
+- `rotated`：單層偏離「正門朝下」、或校園偏離「北朝上」超過約 2°。整棟圖不能旋轉，永遠 false。飛行中維持原值，
+  不會在換層時閃一下。App 照 Apple 地圖的做法，只在 `rotated` 為 true 時顯示指北針按鈕，按了呼叫 `resetHeading`。
 - 校園層：第一次點大樓只標示（送 `select{building}`），再點同一棟才飛進去（送 `view{level:"building"}`）。
 
 **啟動時序**

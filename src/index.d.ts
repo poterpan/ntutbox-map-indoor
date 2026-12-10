@@ -113,6 +113,8 @@ export interface ViewInfo {
   buildingName?: string;
   buildingShort?: string;
   floor: string | null;
+  /** Floor or campus turned away from its canonical heading (entrance down / north up). onViewChange fires when it flips. */
+  rotated: boolean;
   /** Bottom to top. */
   floors: FloorStats[];
 }
@@ -191,6 +193,8 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   setOccupancy(occupancy: Occupancy<O> | null): void;
   enterBuilding(id: string): Promise<void>;
   resetView(): void;
+  /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
+  resetHeading(options?: { animate?: boolean }): void;
   /** Host UI over the map changed size: re-read getInsets, keep the selected room visible. */
   refreshInsets(options?: { animate?: boolean }): void;
   clearSelection(): void;

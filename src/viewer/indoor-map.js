@@ -1089,8 +1089,26 @@ function canonicalHeading() {
 }
 
 // Compass: appears once the single floor is rotated; tap turns it back to the canonical heading.
-function resetHeading() {
-  goToPose({ target: viewState.target.clone(), heading: canonicalHeading(), tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: viewState.zoom, distance: viewState.distance }, true);
+function resetHeading(animate = true) {
+  goToPose({ target: viewState.target.clone(), heading: canonicalHeading(), tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: viewState.zoom, distance: viewState.distance }, animate);
+}
+
+// Turned away from the canonical heading (entrance down on a floor, north up on the campus) by more than ~2°.
+// Only views that rotate; flights keep the last value so a fly-in does not flicker it.
+const ROTATED_RAD = .035;
+let rotatedState = false;
+function isRotated() {
+  if (currentView !== 'floor3d' && currentView !== 'campus') return false;
+  if (isFlying()) return rotatedState;
+  const d = viewState.heading - canonicalHeading();
+  return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > ROTATED_RAD;
+}
+// onViewChange also fires when the rotated state flips (hosts show their own compass only when rotated).
+function updateRotated() {
+  const r = isRotated();
+  if (r === rotatedState) return;
+  rotatedState = r;
+  emit('onViewChange', viewInfo());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1149,6 +1167,7 @@ function viewInfo() {
     buildingName: B()?.name,
     buildingShort: B()?.short,
     floor: currentView === 'floor3d' ? focusFloor : null,
+    rotated: rotatedState,
     // Per-floor timetable stats, bottom to top: { id, total, available, free }.
     floors: floorStats(),
   };
@@ -1209,7 +1228,7 @@ function updateCompass() {
   // The needle points north; tapping it turns back to the entrance view (only meaningful once rotated).
   const show = opts.chrome && (currentView === 'floor3d' || currentView === 'campus') && !isFlying();
   el.classList.toggle('hidden', !show);
-  el.classList.toggle('rotated', Math.abs(delta) > .035);
+  el.classList.toggle('rotated', Math.abs(delta) > ROTATED_RAD);
   if (show) {
     // The needle orbits to point north; the letter counter-rotates so it always reads "N".
     const deg = (-viewState.heading) * 180 / Math.PI;
@@ -1638,6 +1657,7 @@ function animate(now = performance.now()) {
   updateOverviewReadiness();
   if (currentView === 'campus') updateCampusCard();
   updateCompass();
+  updateRotated();
   overlay.update(camera, labelList());
   renderer.render(scene, camera);
 }
@@ -1814,6 +1834,8 @@ return {
   enterBuilding: id => enterBuildingFromCampus(id),
   /** Back to the canonical framing of the current view. */
   resetView: () => fitCurrent(true),
+  /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
+  resetHeading: ({ animate = true } = {}) => { if (!destroyed && started && !isFlying()) resetHeading(animate); },
   /**
    * Call when host UI over the map changes size (a bottom sheet expanding, a panel opening): re-reads
    * getInsets and keeps the selected room visible, or reframes the view if the user has not moved it.

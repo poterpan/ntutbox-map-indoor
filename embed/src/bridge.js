@@ -75,6 +75,7 @@ export function viewMessage(info) {
   const msg = { type: 'view', level };
   if (level !== 'campus') msg.building = info.building;
   if (level === 'floor') msg.floor = info.floor;
+  msg.rotated = !!info.rotated;
   return msg;
 }
 
@@ -316,6 +317,15 @@ export function createBridge(deps) {
       const animate = bool(args.animated, 'animated', true);
       if (!(await ensureMap())) return result(false, 'not-loaded');
       return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate }))));
+    }),
+
+    // Back to entrance-down (floor) / north-up (campus). A view event with rotated:false follows once it lands.
+    resetHeading: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      if (!map.getView().rotated) return result(true);
+      map.resetHeading({ animate });
+      return result(true);
     }),
 
     showBuilding: guard(async args => {
