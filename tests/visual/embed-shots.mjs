@@ -146,31 +146,54 @@ try {
   await expectOk('focusRoom', { room: 'CB/4F/414', animated: false });
   await waitEvent(e => e.type === 'view' && e.level === 'floor' && e.building === 'CB' && e.floor === '4F', 'focusRoom floor view');
   await extra('focus-cb-414-bottom-inset');
-  // focusRoom then a timetable that changes the room set (rebuilds the building): still centred and selected.
-  await expectOk('setOccupancy', { rooms: null });
-  await expectOk('showCampus', { animated: false });
-  await expectOk('focusRoom', { room: 'CB/4F/408', animated: false });
-  await expectOk('setOccupancy', { rooms });
-  await extra('focus-then-occupancy');
-  const at = await frame.locator('.label').evaluateAll(els => {
-    const el = els.find(e => e.textContent === '408' && getComputedStyle(e).opacity === '1');
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-  });
-  // Visible area with the 320 px bottom inset: 390 × 524, centre (195, 262).
-  if (!at || Math.abs(at.x - 195) > 30 || Math.abs(at.y - 262) > 30) failures.push(`408 not centred after setOccupancy: ${JSON.stringify(at)}`);
-  // A timetable with only that floor's rooms moves the floor in the layout: the camera must follow.
-  await expectOk('setOccupancy', { rooms: null });
-  await expectOk('showBuilding', { building: 'CB', floor: '4F', animated: false });
+  // A timetable right after an un-animated showBuilding / focusRoom: with only CB 4F's rooms, the set of floors
+  // with rooms changes, the building is rebuilt and 4F moves in the layout; the camera must follow it.
+  // Every combination of {showBuilding, focusRoom} × {no inset, 320 px bottom panel} × {phone 390×844, the app's
+  // 402×430 map}: the floor (its room labels) is centred in the visible area, and focusRoom's room is in the middle.
   const cb4 = Object.fromEntries(Object.entries(rooms).filter(([k]) => k.startsWith('CB/4F/')));
-  await expectOk('setOccupancy', { rooms: cb4 });
-  await extra('cb-4f-then-floor-occupancy');
-  const shown = await frame.locator('.label').evaluateAll(els => els.filter(e => getComputedStyle(e).opacity === '1').map(e => {
-    const r = e.getBoundingClientRect();
-    return r.x + r.width / 2 >= 0 && r.x + r.width / 2 <= 390 && r.y + r.height / 2 >= 0 && r.y + r.height / 2 <= 524;
-  }).filter(Boolean).length);
-  if (shown < 7) failures.push(`CB 4F after a floor-only timetable: only ${shown} labels in the visible area`);
+  const setFrame = (w, h) => page.evaluate(([w, h]) => {
+    for (const el of [document.querySelector('.phone'), document.getElementById('frame')]) { el.style.width = `${w}px`; el.style.height = `${h}px`; }
+  }, [w, h]);
+  const roomLabels = () => frame.locator('.label').evaluateAll(els => els
+    .filter(e => !e.classList.contains('floor-badge') && getComputedStyle(e).opacity === '1' && getComputedStyle(e).visibility !== 'hidden' && /^\d{3}/.test(e.textContent))
+    .map(e => { const r = e.getBoundingClientRect(); return { text: e.textContent, x: r.x + r.width / 2, y: r.y + r.height / 2 }; }));
+  const matrix = [];
+  for (const [w, h] of [[390, 844], [402, 430]]) {
+    await setFrame(w, h);
+    for (const bottom of [0, h === 844 ? 320 : 180]) {
+      await expectOk('configure', { insets: { top: 0, right: 0, bottom, left: 0 } });
+      const cx = w / 2, cy = (h - bottom) / 2;
+      for (const flow of ['showBuilding', 'focusRoom']) {
+        const name = `${flow}-${w}x${h}-bottom${bottom}`;
+        await expectOk('setOccupancy', { rooms: null });
+        await expectOk('showCampus', { animated: false });
+        await expectOk(...(flow === 'showBuilding'
+          ? ['showBuilding', { building: 'CB', floor: '4F', animated: false }]
+          : ['focusRoom', { room: 'CB/4F/408', animated: false }]));
+        const before = (await events()).length;
+        await expectOk('setOccupancy', { rooms: cb4 });
+        await extra(`then-occupancy-${name}`);
+        const cleared = (await events()).slice(before).some(e => e.type === 'select' && e.room === null && e.building === null);
+        const labels = await roomLabels();
+        const inside = labels.filter(l => l.x >= 0 && l.x <= w && l.y >= 0 && l.y <= h - bottom);
+        const mid = inside.length ? { x: (Math.min(...inside.map(l => l.x)) + Math.max(...inside.map(l => l.x))) / 2, y: (Math.min(...inside.map(l => l.y)) + Math.max(...inside.map(l => l.y))) / 2 } : null;
+        const problems = [];
+        // The whole floor is framed by showBuilding; focusRoom keeps the zoom, so a short map shows only a few rooms.
+        if (flow === 'showBuilding' && inside.length < 6) problems.push(`${inside.length} room labels visible`);
+        if (flow === 'showBuilding' && mid && (Math.abs(mid.x - cx) > w * .2 || Math.abs(mid.y - cy) > (h - bottom) * .2)) problems.push(`floor centre ${Math.round(mid.x)},${Math.round(mid.y)} vs ${cx},${cy}`);
+        if (flow === 'focusRoom') {
+          const r = labels.find(l => l.text === '408');
+          if (!r || Math.abs(r.x - cx) > 30 || Math.abs(r.y - cy) > 30) problems.push(`408 at ${r ? `${Math.round(r.x)},${Math.round(r.y)}` : 'nowhere'} vs ${cx},${cy}`);
+          if (cleared) problems.push('the selection was cleared');
+        }
+        matrix.push(`${problems.length ? 'FAIL' : 'ok  '} ${name} (${inside.length} rooms visible${mid ? `, centre ${Math.round(mid.x)},${Math.round(mid.y)} vs ${cx},${cy}` : ''})${problems.length ? `: ${problems.join('; ')}` : ''}`);
+        if (problems.length) failures.push(`${name}: ${problems.join('; ')}`);
+      }
+    }
+  }
+  console.log(matrix.join('\n'));
+  await setFrame(390, 844);
+  await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await expectOk('setSelection', { room: null });
   const bad = await call('focusRoom', { room: 'A3T/9F/999' });
   if (bad?.code !== 'unknown-floor') failures.push(`focusRoom unknown floor → ${JSON.stringify(bad)}`);
