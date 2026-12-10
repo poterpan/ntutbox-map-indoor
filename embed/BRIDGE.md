@@ -57,19 +57,21 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   `Application Support/MapEmbed/<bundle_version>/` → 更新指標；保留前一版，更舊的刪掉。
 - 開地圖時用：已下載且未被標壞、bridge 相容、版本高於內建的那份；否則內建版。開地圖不等網路。
 - 退回：載入後 8 秒內沒收到 `ready`，或收到 `error{fatal:true}` → 該 `bundle_version` 標壞（持久化）、改用上一份或內建版重載、
-  送一個統計訊號。**只有 `fatal:true` 代表頁面本身壞了**；資料抓不到、WebGL 不可用都是 `fatal:false`（§4 錯誤碼）。
+  送一個統計訊號。`ready` 只代表頁面載入並畫出第一幀，**不等資料**，所以慢網路不會被當成版本壞掉。
+  **只有 `fatal:true` 代表頁面本身壞了**；資料抓不到、WebGL 不可用都是 `fatal:false`（§4 錯誤碼）。
 
 ## 3. 載入與隔離
 
-- 自訂 scheme `ntutbox-map`（WKURLSchemeHandler）：
-  - `ntutbox-map://bundle/<path>` → 選定版本的檔案；拒絕 `..`、絕對路徑、manifest 沒列出的檔。
-  - `ntutbox-map://data/campus/v1/<path>` → App 原生代抓 `https://cdn.ntutbox.com/campus/v1/<path>`（App 的 UA、ETag、本地快取，離線讀快取）。
-- 頁面判斷 `location.protocol === 'ntutbox-map:'` 時，資料基底固定是 `ntutbox-map://data/campus/v1`（`embed/src/main.js` 的 `DATA_BASE`）。
-  頁面會依序讀 `current.json` → manifest → `buildings.json` → 各層檔（格式 `docs/DATA-FORMAT.md`）。
-- **注意**：`bundle` 與 `data` 是不同 host，在 WebKit 是不同 origin，頁面 fetch 資料是跨源請求。原生端要嘛在 data 回應加
-  `Access-Control-Allow-Origin: ntutbox-map://bundle`，要嘛改成同一個 host（建議，例如 `ntutbox-map://app/bundle/…` 與
-  `ntutbox-map://app/data/…`）。改 host 只要改 `DATA_BASE` 一行。
-- WebView 只允許 `ntutbox-map://` 導覽；其他一律取消。http(s) 子資源一律擋（content rule list）。頁面本身不載任何 http(s) 資源、不載 GLB。
+- 自訂 scheme `ntutbox-map`（WKURLSchemeHandler），頁面與資料都在 `ntutbox-map://app` 這一個 origin（不需要 CORS）：
+  - `ntutbox-map://app/bundle/<path>` → 選定版本的檔案；入口頁是 `ntutbox-map://app/bundle/<entry>`（`index.html`，資源用相對路徑
+    `./assets/…`）。拒絕 `..`、絕對路徑、manifest 沒列出的檔。
+  - `ntutbox-map://app/data/campus/v1/<path>` → App 原生代抓 `https://cdn.ntutbox.com/campus/v1/<path>`（App 的 UA、ETag、本地快取，離線讀快取）。
+  - 2026-12-11 修正：開工草案原本是 `ntutbox-map://bundle/` 與 `ntutbox-map://data/` 兩個 host，在 WebKit 是兩個 origin。
+- 頁面判斷 `location.protocol === 'ntutbox-map:'` 時，資料基底固定是 `ntutbox-map://app/data/campus/v1`（`embed/src/main.js` 的 `DATA_BASE`），
+  用 `campusCdnSource` 讀：每次開頁讀 `current.json` → 它指的 `manifest.<hash>.json` → `buildings.<hash>.json` → 用到的那棟各層
+  `indoor/<棟>/<層>.<hash>.json`（格式 `docs/DATA-FORMAT.md`）。只有 `current.json` 會變，帶雜湊的檔可以永久快取。
+  fetch 用預設設定（不帶 credentials）。
+- WebView 只允許 `ntutbox-map://` 導覽；其他一律取消。http(s) 子資源一律擋（content rule list）。頁面本身不載任何 http(s) 資源、不載 GLB（建置時把 three 的 GLTFLoader 換成空殼，bundle 裡沒有它）。
 
 ## 4. Bridge v1
 
@@ -98,7 +100,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 可選：App 可在 document start 注入 `window.__NTUTBOX_MAP_CONFIG__ = {colorScheme, locale, insets}`（同 `configure` 的參數），
 頁面第一次建地圖就用它，省掉一次重建。沒注入時用 WebView 自己的 `prefers-color-scheme` 與 `navigator.language`
 （`zh-Hant`／`zh-TW`／`zh-HK` → `zh-Hant`，`zh-Hans`／`zh-CN`／`zh-SG` → `zh-Hans`，其他 → `en`）。
-頁面不等 `configure` 就開始建地圖，所以 App 不必先呼叫 `configure` 才會收到 `ready`。
+頁面不等 `configure` 就開始建地圖，所以 App 不必先呼叫 `configure` 才會收到 `ready`。`configure` 在地圖還在建時就呼叫，
+會直接套用在建出來的地圖上（不重建）；所以 App 收到 `ready` 立刻 `configure`，通常也不會多一次重建。
 
 ### 頁面 → App
 
@@ -106,7 +109,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 | type | 欄位 | 時機 |
 |---|---|---|
-| `ready` | `bundleVersion, engineVersion, bridgeMajor` | 頁面啟動完成後一次（見下） |
+| `ready` | `bundleVersion, engineVersion, bridgeMajor` | 頁面載入、畫出第一幀後一次，不等資料（見下） |
 | `view` | `level:"campus"\|"building"\|"floor"`，`building`（非校園時），`floor`（單層時） | 層級、大樓或樓層改變，不論是使用者手勢（縮放進出、點樓層、點空白退回）還是指令造成；相同內容不重送 |
 | `select` | `room: string\|null, building: string\|null` | 使用者點到教室（`{room, building}`）；選取消失（`{room:null, building:null}`：點掉，或因換層、回整棟、回校園而清掉，不論是手勢還是指令造成）；校園層被標示的大樓改變（`{room:null, building}`：點一下、放大到「準備進入」、從大樓退回校園時落在原本那棟） |
 | `error` | `code, message, fatal` | 見錯誤碼表 |
@@ -118,24 +121,23 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 **啟動時序**
 
-1. 頁面載入、讀 campus 資料、建地圖，畫完第一個完整畫面（雙 `requestAnimationFrame`）。
-2. 送 `ready`，緊接著送目前的 `view`（預設 `{level:"campus"}`）。`ready` 之前不送 `view`。
-3. 啟動失敗時：
-   - 資料抓不到（離線又沒快取）→ 仍送 `ready`（頁面本身沒壞），接著 `error{code:"data-unavailable", fatal:false}`。
-     之後任何導覽方法或系統恢復連線（`online` 事件）會再試，成功就送 `view`。
-   - WebGL 不可用 → `ready`，接著 `error{code:"webgl-unavailable", fatal:false}`。App 顯示自己的替代畫面。
-   - 其他例外（程式壞了）→ **不送 `ready`**，送 `error{code:"mount-failed", fatal:true}`。
-4. `ready` 之前任何未捕捉的例外 → `error{code:"script-error", fatal:true}`；之後的 → `fatal:false`。
-
-已知限制：第一次開地圖、沒有快取又遇到慢網路時，資料可能超過 8 秒才到，`ready` 會晚於 App 的逾時。
-見回報中的契約建議（把「頁面健康」與「資料到齊」分開）。
+1. 頁面腳本載入、Bridge 裝好（`window.ntutboxMap`）、畫出第一幀（雙 `requestAnimationFrame`）→ 送 `ready`。同時開始讀資料、建地圖。
+2. 地圖畫好 → 送第一個 `view`（預設 `{level:"campus"}`）。**App 的載入畫面收到第一個 `view` 再撤**。`ready` 之前不送 `view`。
+3. `ready` 之後馬上呼叫的方法會排隊，等第一次建地圖結束才執行。
+4. 建地圖失敗時（都在 `ready` 之後）：
+   - 資料抓不到（離線又沒快取）→ `error{code:"data-unavailable", fatal:false}`。之後任何導覽方法或系統恢復連線
+     （`online` 事件）會再試，成功就送 `view`。
+   - WebGL 不可用 → `error{code:"webgl-unavailable", fatal:false}`。App 顯示自己的替代畫面。
+   - 其他例外（程式壞了）→ `error{code:"mount-failed", fatal:true}`，App 標壞該版本並退回。
+5. `ready` 之前任何未捕捉的例外 → `error{code:"script-error", fatal:true}`；之後的 → `fatal:false`。
+   腳本根本沒載入（檔案壞、語法錯）→ 什麼都不送，8 秒逾時退回。
 
 ### 錯誤碼
 
 | code | fatal | 意思 | App 建議處理 |
 |---|---|---|---|
 | `script-error` | `ready` 前 true，之後 false | 未捕捉的例外 | true：標壞該版本並退回 |
-| `mount-failed` | true（啟動時）／—（configure 時回傳值） | 建立引擎時的非預期例外 | 標壞該版本並退回 |
+| `mount-failed` | true | 建立引擎時的非預期例外（啟動或 configure 重建時） | 標壞該版本並退回 |
 | `webgl-unavailable` | false | 裝置或 WebView 不能建立 WebGL | 原生替代畫面（清單） |
 | `data-unavailable` | false | campus 資料（current.json／manifest／buildings.json）抓不到 | 「地圖資料暫時載入不了」，可重試 |
 | `building-unavailable` | false | 某棟的樓層資料抓不到（`message` 前綴棟代號）；原本的畫面還在 | 短暫提示 |

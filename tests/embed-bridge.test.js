@@ -94,10 +94,28 @@ test('campus data unreachable: ready (the page is fine), a non-fatal error, and 
   assert.deepEqual(posted.slice(2).map(m => m.level), ['campus', 'building']);
 });
 
-test('an engine that cannot start is fatal and sends no ready; missing WebGL is not fatal', async () => {
+test('ready does not wait for the data; a configure sent meanwhile needs no rebuild', async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const { bridge, api, posted, engine, map } = setup({ load: async () => { await gate; return CAMPUS; } });
+  const started = bridge.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(posted.map(m => m.type), ['ready']);
+  const configured = api.configure({ colorScheme: 'dark', locale: 'en', insets: { bottom: 200 } });
+  const shown = api.showBuilding({ building: 'CB' });
+  release();
+  await started;
+  assert.deepEqual(await configured, { ok: true });
+  assert.deepEqual(await shown, { ok: true });
+  assert.equal(engine.maps.length, 1, 'built once, already with the new config');
+  assert.equal(map().opts.palette, 'dark');
+  assert.deepEqual(posted.map(m => m.level ?? m.type), ['ready', 'campus', 'building']);
+});
+
+test('an engine that cannot start is fatal (after ready); missing WebGL is not fatal', async () => {
   const broken = setup({ createMap: () => { throw new TypeError('x is not a function'); } });
   await broken.bridge.start();
-  assert.deepEqual(broken.posted, [{ type: 'error', code: 'mount-failed', message: 'x is not a function', fatal: true }]);
+  assert.deepEqual(broken.posted.map(m => [m.type, m.code, m.fatal]), [['ready', undefined, undefined], ['error', 'mount-failed', true]]);
   const noGl = setup({ createMap: () => { throw new Error('Error creating WebGL context.'); } });
   await noGl.bridge.start();
   assert.deepEqual(noGl.posted.map(m => [m.type, m.code, m.fatal]), [['ready', undefined, undefined], ['error', 'webgl-unavailable', false]]);

@@ -34,7 +34,11 @@ await build({
     __EMBED_BUNDLE_VERSION__: JSON.stringify(bundleVersion),
     __EMBED_ENGINE_VERSION__: JSON.stringify(engineVersion),
   },
-  resolve: { dedupe: ['three'] },
+  resolve: {
+    dedupe: ['three'],
+    // No 3D models in the app (the viewer imports the loader lazily, only for options.models).
+    alias: [{ find: 'three/addons/loaders/GLTFLoader.js', replacement: join(EMBED, 'src', 'no-gltf.js') }],
+  },
   build: {
     outDir: bundleDir,
     emptyOutDir: true,

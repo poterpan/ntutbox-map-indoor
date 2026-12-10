@@ -121,6 +121,8 @@ export function createBridge(deps) {
   let selectedRoom = null;    // last room the app knows is selected
   let focusedBuilding = null; // last campus building the app knows is selected
   let expectedSelect;         // a selection a command is about to make: not echoed as a tap
+  let mountedConfig = null;   // the config the current map was built with
+  let startup = Promise.resolve();
 
   const send = msg => {
     if (disposed && msg.type !== 'error') return;
@@ -176,6 +178,7 @@ export function createBridge(deps) {
   // Build the engine for the current config. restore = the view (and room) to come back to after a rebuild.
   async function mount(restore = null) {
     data ??= await source.load();
+    mountedConfig = config;
     const options = optionsFor(config, data);
     const building = restore?.building && options.buildings[restore.building] ? restore.building : defaultBuilding(options.buildings);
     const m = createMap(container, {
@@ -220,24 +223,26 @@ export function createBridge(deps) {
     }
   }
 
-  async function start() {
+  // ready does not wait for the campus data: it says the page loaded and painted (two frames), so a slow network
+  // never looks like a broken bundle to the app. The map follows: a view event once it is drawn, or an error
+  // (data / WebGL: not fatal; an engine exception: fatal).
+  function start() {
     let error = null;
-    try {
-      await mount();
-    } catch (err) {
+    startup = mount().catch(err => {
       map?.destroy?.();
       map = null;
       error = mountErrorMessage(err);
-    }
-    if (disposed) return;
-    // A broken page sends no ready (the app falls back to another bundle). Missing data or WebGL is not the
-    // bundle's fault: ready, then a non-fatal error the app shows its own UI for.
-    if (!error?.fatal) {
+    });
+    const painted = nextFrames(2).then(() => {
+      if (disposed) return;
       readySent = true;
       send({ type: 'ready', bundleVersion: versions.bundleVersion, engineVersion: versions.engineVersion, bridgeMajor: BRIDGE_MAJOR });
-      if (map) emitView(map.getView());
-    }
-    if (error) send(error);
+    });
+    return Promise.all([startup, painted]).then(() => {
+      if (disposed) return;
+      if (error) send(error);
+      else if (map) emitView(map.getView());
+    });
   }
 
   const result = (ok, code) => (ok ? { ok: true } : { ok: false, code });
@@ -263,40 +268,49 @@ export function createBridge(deps) {
     if (args != null && !isObject(args)) return Promise.reject(new BridgeArgumentError('arguments must be an object'));
     if (disposed) return Promise.resolve({ ok: false, code: 'disposed' });
     return serial(async () => {
+      await startup; // commands sent right after ready wait for the first map
       if (disposed) return { ok: false, code: 'disposed' };
       return fn(args ?? {});
     });
   };
 
-  const api = {
-    configure: guard(async args => {
-      const next = normalizeConfig(args, config);
-      const rebuild = next.colorScheme !== config.colorScheme || next.locale !== config.locale;
-      const insetsChanged = INSET_SIDES.some(s => next.insets[s] !== config.insets[s]);
-      config = next;
-      if (!map) return result(true);
-      if (rebuild) {
-        const v = map.getView();
-        const restore = { building: v.building, view: v.view, floor: v.floor, room: selectedRoom };
-        quiet = true;
-        try {
-          map.destroy();
-          map = null;
-          await mount(restore);
-        } catch (err) {
-          map?.destroy?.();
-          map = null;
-          send(mountErrorMessage(err));
-          return result(false, 'mount-failed');
-        } finally {
-          quiet = false;
-        }
-        if (map) emitView(map.getView());
-      } else if (insetsChanged) {
-        map.refreshInsets();
-      }
+  const applyConfig = guard(async () => {
+    if (!map) return result(true);
+    if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale) {
+      map.refreshInsets();
       return result(true);
-    }),
+    }
+    // Colours and label text are fixed when the engine is built: rebuild it where it was.
+    const v = map.getView();
+    const restore = { building: v.building, view: v.view, floor: v.floor, room: selectedRoom };
+    quiet = true;
+    try {
+      map.destroy();
+      map = null;
+      await mount(restore);
+    } catch (err) {
+      map?.destroy?.();
+      map = null;
+      send(mountErrorMessage(err));
+      return result(false, 'mount-failed');
+    } finally {
+      quiet = false;
+    }
+    if (map) emitView(map.getView());
+    return result(true);
+  });
+
+  const api = {
+    // Applied at once (a map still being built picks it up without a rebuild); the map follows in turn.
+    configure: args => {
+      if (disposed) return Promise.resolve({ ok: false, code: 'disposed' });
+      try {
+        config = normalizeConfig(args ?? {}, config);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      return applyConfig();
+    },
 
     showCampus: guard(async args => {
       const animate = bool(args.animated, 'animated', true);

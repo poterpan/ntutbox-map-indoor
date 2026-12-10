@@ -18,7 +18,7 @@ const versions = {
 // (desktop dev page) the Vite proxy /campus-data does, or ?data=<base>.
 const IN_APP = location.protocol === 'ntutbox-map:';
 const DATA_BASE = IN_APP
-  ? 'ntutbox-map://data/campus/v1'
+  ? 'ntutbox-map://app/data/campus/v1'
   : new URLSearchParams(location.search).get('data') || new URL('/campus-data', location.href).href;
 
 // page → app. Outside the app: the dev page that frames this page, else the console.
