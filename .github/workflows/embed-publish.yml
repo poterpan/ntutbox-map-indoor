@@ -1,0 +1,76 @@
+name: embed-publish
+
+# Publishes the app's embedded map page (embed/, contract embed/BRIDGE.md) to cdn.ntutbox.com/map-embed/v1/.
+# The app downloads it in the background, checks the Ed25519 signature and every file's sha256, and uses it from
+# the next map opening; it always has a built-in copy, so a bad publish cannot leave it without a map.
+# - push to main touching embed/ or the engine (src/): test, then publish after approval
+# - workflow_dispatch: the same, by hand (dry_run only prints what would be uploaded)
+# The publish job runs in the GitHub Environment `cdn-embed` (required reviewer, holds the signing key and the R2
+# credentials); a push alone never reaches the CDN. Setup: docs/RELEASING.md「嵌入頁」.
+on:
+  push:
+    branches: [main]
+    paths: ["embed/**", "src/**", "package.json", "package-lock.json", ".github/workflows/embed-publish.yml"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只建置、簽章、驗證，印出上傳清單，不動 R2"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: embed-publish
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  publish:
+    needs: [test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cdn-embed
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      # bundle_version comes from this commit's time (embed/BRIDGE.md); the key never touches disk.
+      - name: Build and sign
+        env:
+          MAP_EMBED_SIGNING_KEY: ${{ secrets.MAP_EMBED_SIGNING_KEY }}
+        run: |
+          if [[ -z "$MAP_EMBED_SIGNING_KEY" ]]; then echo "::error::secret MAP_EMBED_SIGNING_KEY is not set in environment cdn-embed"; exit 1; fi
+          node embed/scripts/build.mjs
+
+      - name: Verify like the app
+        env:
+          MAP_EMBED_PUBLIC_KEY: ${{ vars.MAP_EMBED_PUBLIC_KEY }}
+        run: node embed/scripts/verify.mjs embed/dist --require-signature
+
+      # Bundle files, then the manifest, then current.json (the only mutable object) last.
+      - name: Upload to R2
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_S3_ACCESS_KEY_ID: ${{ secrets.R2_S3_ACCESS_KEY_ID }}
+          R2_S3_SECRET_ACCESS_KEY: ${{ secrets.R2_S3_SECRET_ACCESS_KEY }}
+          MAP_EMBED_PUBLIC_KEY: ${{ vars.MAP_EMBED_PUBLIC_KEY }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node embed/scripts/publish.mjs embed/dist $DRY_RUN

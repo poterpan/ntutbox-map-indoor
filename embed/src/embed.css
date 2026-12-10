@@ -1,0 +1,33 @@
+/* The page is the map and nothing else: full bleed, no scrolling, no text selection or callouts.
+   The engine's floor rail and compass are off (chrome: false); floors are switched natively. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f0f2f6; }
+html.dark, html.dark body { background: #121316; }
+body {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Helvetica Neue", sans-serif;
+}
+html:lang(zh-Hans) body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+#map { position: fixed; inset: 0; }
+
+/* "7F–13F 沒有教室" between overview floors: the floor badges already show the jump. */
+.indoor-map .label.floor-skip { display: none !important; }
+/* Short badges (no timetable: just "3F") need no 92 px pill. */
+.indoor-map .label.floor-badge { min-width: 44px; }
+
+/* Dark mode: the engine's label colours, re-tuned for the dark palette (src/theme.js). */
+html.dark .indoor-map { --im-blue: #409cff; }
+html.dark .indoor-map .label { color: #e4e6ea; text-shadow: 0 1px 2px rgba(0,0,0,.75); }
+html.dark .indoor-map .label.available { color: #c9f5d6; }
+html.dark .indoor-map .label.soon { color: #fff0c2; }
+html.dark .indoor-map .label.unknown { color: #8b909a; }
+html.dark .indoor-map .label.building { color: #b9bec7; }
+html.dark .indoor-map .label.selected-building { color: #6cb4ff; }
+html.dark .indoor-map .label.floor-badge {
+  background: rgba(40,42,48,.94); border-color: rgba(255,255,255,.10); box-shadow: 0 7px 20px rgba(0,0,0,.35);
+}
+html.dark .indoor-map .label.floor-badge.open { color: #5fd583; border-color: rgba(95,213,131,.28); }
+html.dark .indoor-map .label.floor-badge.partial { color: #e6c35a; border-color: rgba(230,195,90,.28); }
+html.dark .indoor-map .label.floor-badge.full { color: #9ba1ab; border-color: rgba(155,161,171,.22); }
+html.dark .indoor-map .label.entrance { color: #121316; background: #d9dce1; }
+html.dark .indoor-map .label.floor-badge.ready { color: var(--im-blue); }

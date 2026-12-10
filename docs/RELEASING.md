@@ -35,3 +35,41 @@ workflow 看到版本已在 npm 上會直接跳過：
    - Allowed actions：**都不勾**（只保留 `npm stage publish`）
 5. 同一頁的 Publishing access 改成「Require two-factor authentication and disallow tokens」，之後只能從 workflow 發布。
 6. GitHub repo → Settings → Environments 建立 `npm`（可加 Required reviewers，發布前要你按核准）。
+
+## 嵌入頁（北科盒子 App 的地圖）
+
+`embed/` 是 App 用 WKWebView 顯示的地圖頁，跟 npm 套件分開發布：不打 tag、不經 npm，發到
+`cdn.ntutbox.com/map-embed/v1/`。App 背景下載、驗證簽章後下次開地圖生效，所以**網頁端合進 main 就是對外發布**
+（經過 `cdn-embed` 的核准）。格式、版本規則與 Bridge 介面在 [embed/BRIDGE.md](../embed/BRIDGE.md)。
+
+### 每次發布
+
+1. `embed/` 或 `src/` 的變更合進 main → `.github/workflows/embed-publish.yml` 先跑測試，再等 `cdn-embed` 的核准。
+2. 到 Actions 那次 run 按 **Review deployments → Approve**。核准後：建置 → 用私鑰簽 manifest → 照 App 的方式驗證 →
+   上傳 R2（bundle 檔案 → manifest → `current.json` 最後）。不想發就 Reject，CDN 不變。
+3. 只想看會上傳什麼：Actions → embed-publish → Run workflow，勾 `dry_run`（仍要核准，因為要用私鑰簽章）。
+4. 出問題要退回：App 遇到 8 秒沒 `ready` 或 `fatal` 錯誤會自己退回上一版或內建版；要讓所有人退回，就在 main revert
+   後再發一次（版本號取自 commit 時間，revert 的 commit 比較新，App 會換過去）。
+
+App 內建版：在要送審的 commit 上跑 `npm run embed:build`（沒有私鑰，產出未簽章版本），把 `embed/dist/` 整個放進 App。
+
+### 一次性設定（照順序）
+
+1. **產生簽章金鑰**（自己的終端機）：
+   `node embed/scripts/keygen.mjs --out ~/某個-repo-外面的路徑/map-embed-signing.pem`
+   私鑰只會寫到 `--out`（權限 600；路徑在 repo 裡或檔案已存在就拒絕）。畫面會印出公鑰（base64）與 `key_id`。
+2. **公鑰進 App**：把公鑰 base64 與 `key_id` 加進 App 的內建公鑰清單（原生端），隨 App 送審。
+   App 還不認得這把公鑰之前就發布，已上架的 App 會把 CDN 版本當不合格、繼續用內建版（不會壞，只是不會更新）。
+3. **R2 權杖**：Cloudflare → R2 → Manage API tokens → 建一個 **Object Read & Write**、只限放 `cdn.ntutbox.com` 的那個 bucket
+   的權杖（記下 Access Key ID 與 Secret Access Key）。R2 權杖不能限定前綴，所以建議跟 campus 的權杖分開，方便單獨撤銷。
+   發布會用到 HeadObject 與 PutObject，不會刪除任何物件。
+4. **GitHub Environment**：repo → Settings → Environments → 新增 `cdn-embed`：
+   - Required reviewers：加自己（不要勾 Prevent self-review，一人維護時會無法核准）；Deployment branches：只允許 `main`。
+   - Environment secrets：
+     - `MAP_EMBED_SIGNING_KEY`：私鑰 PEM 檔的完整內容（含 BEGIN/END 行）。用 `gh secret set MAP_EMBED_SIGNING_KEY --env cdn-embed < 私鑰路徑` 最不會貼錯。
+     - `CLOUDFLARE_ACCOUNT_ID`、`R2_S3_ACCESS_KEY_ID`、`R2_S3_SECRET_ACCESS_KEY`：第 3 步的值。
+   - Environment variables：
+     - `R2_BUCKET`：bucket 名稱。
+     - `MAP_EMBED_PUBLIC_KEY`：第 1 步的公鑰 base64（輪替期間可用逗號列多把）。發布前用它驗簽章，確認簽的是 App 認得的鑰匙。
+5. 私鑰檔留在本機安全的地方（或移進密碼管理器後刪除）。遺失只要重新做 1、2、4；外洩就產生新鑰、App 移除舊公鑰。
+6. 第一次發布前先手動跑一次 `dry_run`，確認建置、簽章、驗證都過，再讓正式的 run 上傳。

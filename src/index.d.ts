@@ -159,6 +159,17 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   insets?: Insets;
   /** 3D building models replacing the white model where available. */
   models?: ModelSource | null;
+  /** false: no floor rail or compass, for a host with its own floor and heading controls. Default true. */
+  chrome?: boolean;
+  /** Stage and campus white-model colours (hex), merged over the defaults: a dark theme. */
+  colors?: Partial<{ bg: number; ground: number; campus: number; campusSide: number; selected: number; selectedSide: number }> | null;
+  /** Indoor palette, passed to the layer. */
+  palette?: Partial<IndoorPalette> | null;
+  /** Layer hooks, passed through (docs/LAYER.md). */
+  badgeText?: ((floor: FloorStats & { floors?: string[] }) => string | null) | null;
+  spaceLabel?: ((space: SpaceInfo) => SpaceLabelSpec | null) | null;
+  /** Text of the entrance marker on 1F; null hides it. Default '正門'. */
+  entranceLabel?: string | null;
 
   onViewChange?: (info: ViewInfo) => void;
   onRoomSelect?: (room: RoomInfo<O> | null) => void;
@@ -176,7 +187,7 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   /** Resolves false when refused (destroyed, not started, or a flight in progress). */
   setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean }): Promise<boolean>;
   /** key = "buildingId/floorId/classNumber". Resolves false if the room has no polygon or the call was refused. */
-  selectRoom(key: string, options?: { animate?: boolean }): Promise<boolean>;
+  selectRoom(key: string, options?: { animate?: boolean; /** Also pan the room to the middle of the visible area once landed. */ center?: boolean }): Promise<boolean>;
   setOccupancy(occupancy: Occupancy<O> | null): void;
   enterBuilding(id: string): Promise<void>;
   resetView(): void;
@@ -421,6 +432,8 @@ export interface IndoorLayerOptions<O extends HasStatus = OccupancyRecord> {
    *  fade: other floors' fill; outline: accent outline on the hovered floor (default true); lift: rise as a
    *  fraction of stackGap; the hovered floor's badge kind gets ' hover'. */
   hoverStyle?: { fade?: number; outline?: boolean; lift?: number } | null;
+  /** Text of the entrance marker on 1F; null hides it. Default '正門'. */
+  entranceLabel?: string | null;
 }
 
 export interface IndoorLayer<O extends HasStatus = OccupancyRecord> {

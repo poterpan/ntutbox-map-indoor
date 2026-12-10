@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>嵌入頁開發台（模擬北科盒子 App）</title>
+  <link rel="stylesheet" href="/dev/embed-harness.css" />
+</head>
+<body>
+  <main>
+    <section class="phone">
+      <iframe id="frame" title="嵌入頁" src="/embed/index.html"></iframe>
+      <div id="cover" class="cover" hidden></div>
+    </section>
+    <section class="panel">
+      <h1>嵌入頁開發台</h1>
+      <p class="hint">這頁扮演 App：按鈕呼叫 <code>window.ntutboxMap</code>，右下列出頁面送回的事件。資料走 Vite proxy（/campus-data）。</p>
+
+      <fieldset>
+        <legend>configure</legend>
+        <label>colorScheme <select id="scheme"><option>light</option><option>dark</option></select></label>
+        <label>locale <select id="locale"><option>zh-Hant</option><option>zh-Hans</option><option>en</option></select></label>
+        <label>insets（上 右 下 左）
+          <span class="insets"><input id="inTop" type="number" value="0" min="0"><input id="inRight" type="number" value="0" min="0"><input id="inBottom" type="number" value="0" min="0"><input id="inLeft" type="number" value="0" min="0"></span>
+        </label>
+        <label class="check"><input id="showCover" type="checkbox"> 畫出原生面板蓋住的範圍</label>
+        <button data-call="configure">configure</button>
+      </fieldset>
+
+      <fieldset>
+        <legend>導覽</legend>
+        <label class="check"><input id="animated" type="checkbox" checked> animated</label>
+        <button data-call="showCampus">showCampus</button>
+        <label>building <input id="building" value="A3T" size="6"></label>
+        <label>floor <input id="floor" value="" size="5" placeholder="空＝整棟"></label>
+        <button data-call="showBuilding">showBuilding</button>
+        <label>room <input id="room" value="A3T/5F/501" size="14"></label>
+        <button data-call="focusRoom">focusRoom</button>
+      </fieldset>
+
+      <fieldset>
+        <legend>狀態</legend>
+        <label>課表快照（115-1）
+          <select id="day"><option value="1">週一</option><option value="2">週二</option><option value="3" selected>週三</option><option value="4">週四</option><option value="5">週五</option></select>
+          第 <input id="period" value="3" size="2"> 節
+        </label>
+        <button data-call="setOccupancy">setOccupancy（快照）</button>
+        <button data-call="clearOccupancy">setOccupancy(null)</button>
+        <button data-call="setSelection">setSelection(room)</button>
+        <button data-call="clearSelection">setSelection(null)</button>
+        <button data-call="dispose" class="danger">dispose</button>
+        <button data-call="reload">重新載入頁面</button>
+      </fieldset>
+
+      <h2>事件與回傳 <button id="clearLog" class="small">清除</button></h2>
+      <ol id="log"></ol>
+    </section>
+  </main>
+  <script type="module" src="/dev/embed-harness.js"></script>
+</body>
+</html>

@@ -36,14 +36,15 @@ const map = createIndoorMap(el, {
 
 map.setOccupancy(new Map([['A3T/5F/505', { status: 'free', code: '62', capacity: 50, freeUntil: '15:10' }]]));
 await map.setView({ building: 'CB', view: 'floor', floor: '3F' }); // false = 被拒絕（飛行中等），之後重試
-await map.selectRoom('CB/3F/322');                                  // 清單點教室 → 地圖飛過去並選取
+await map.selectRoom('CB/3F/322');                                  // 清單點教室 → 地圖飛過去並選取（{ center: true }：落地後置中）
 map.enterBuilding('AM'); map.resetView(); map.clearSelection(); map.getView();
 map.refreshInsets();  // 底部面板升起等遮擋改變後：選中的教室被蓋住就平移回可見區，否則重新取景（使用者沒移動過時）
 // 樓層列換層（點、程式、第一次打開）時會把目前那層捲進可見範圍（只捲樓層列，不捲頁面）
 map.destroy();  // 取消 rAF、移除所有 listener、釋放 WebGL context
 ```
 
-- **引擎只負責地圖本身**：canvas、畫面內標籤、樓層列、指北針。標題、圖例、教室卡片、底部面板都由宿主依 callback 自己畫。
+- **引擎只負責地圖本身**：canvas、畫面內標籤、樓層列、指北針（`chrome: false` 關掉樓層列與指北針，給自己有原生控制的宿主）。
+  深色等主題用 `colors`（背景與校園白模）與 `palette`（室內），多語系用 `badgeText`、`spaceLabel`、`entranceLabel`（傳給 layer，見 docs/LAYER.md）。標題、圖例、教室卡片、底部面板都由宿主依 callback 自己畫。
   容器窄於 720 px 或矮於 560 px 時（例如排課站桌機的 620×640 地圖窗格、手機的 358×478），樓層列與指北針自動改成精簡尺寸（根元素加 `.compact`，依容器大小、不看視窗）；樓層多時樓層列自己捲動，按鈕不會被壓扁，也不會疊到指北針。
 - **狀態由宿主推進來**：引擎不懂課表。`status` 是 `free`／`soon`／`busy`／`unknown`；換一節課只重新上色，不重建幾何。
 - **教室的範圍由 `occupancy` 的鍵決定**：有鍵的空間就算教室。GIS 標成教室、但不在 `occupancy` 裡的空間顯示「無課表資料」。
@@ -140,6 +141,9 @@ npm run dev     # 開發頁：http://localhost:3000/（?building=CB&view=floor&d
 npm test        # node --test：資料來源、課表轉換、樓層排序、IndoorLayer（版面、presentation、拾取、上色、釋放）
 npm run visual:capture -- <dir>   # 視覺基準截圖（CAMPUS_DATA=cache，先跑 npm run snapshot:campus）；visual:compare 比對
 ```
+
+北科盒子 App 的嵌入頁在 `embed/`（不在 npm 套件裡），介面與發布見 [embed/BRIDGE.md](embed/BRIDGE.md)；
+開發台 `/dev/embed.html` 用按鈕模擬 App 呼叫 Bridge。
 
 開發頁（`index.html` + `dev/`）扮演排課站的角色：節次與大樓選單、教室卡片、校園小卡。
 它透過 Vite proxy 讀 CDN（`/campus-data`、`/course-data`），因為 CDN 的 CORS 只允許排課站與 localhost:3000；

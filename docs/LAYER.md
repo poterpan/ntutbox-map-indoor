@@ -124,6 +124,7 @@ createIndoorLayer({
   spaceWalls?: (space: SpaceInfo) => boolean,  // 哪些空間圍矮牆；預設只有教室（排課站像素不變）。找路宿主可以給所有能選的地點
   hoverStyle?: { fade?, outline?, lift? },     // 整棟 hover 強調：其他層淡到 fade、該層 accent 外框＋浮起 lift×stackGap、
                                                // 畫在淡化層之後（完整不透明）、徽章 kind 加 ' hover'。null＝排課站原樣（其他層 .28）
+  entranceLabel?: string | null,               // 1F 入口標記的字，預設「正門」；null＝不畫（多語系宿主用）
 })
 layer.space(key): SpaceInfo | null             // 已載入棟的任何空間（能不能選都有）
 layer.spaces(buildingId): SpaceInfo[]          // 一個 key 一筆；之後給搜尋用
