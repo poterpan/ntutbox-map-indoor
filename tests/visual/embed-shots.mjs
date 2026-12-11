@@ -232,6 +232,17 @@ try {
     }
   }
   console.log(matrix.join('\n'));
+
+  // The app's map area (402×430): facility icons show in the default single-floor framing, no zooming needed.
+  await setFrame(402, 430);
+  await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
+  for (const [bld, fl] of [['CB', '4F'], ['GH', '1F']]) {
+    await expectOk('showBuilding', { building: bld, floor: fl, animated: false });
+    await shot(`7-app-402x430-${bld}-${fl}`);
+    const n = await frame.locator('.label.fac').evaluateAll(els => els.filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5).length);
+    console.log(`facility icons at 402x430 default ${bld} ${fl}: ${n}`);
+    if (n < 4) failures.push(`402x430 ${bld} ${fl}: only ${n} facility icons in the default framing`);
+  }
   await setFrame(390, 844);
   await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await expectOk('setSelection', { room: null });

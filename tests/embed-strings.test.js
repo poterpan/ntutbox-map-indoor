@@ -53,7 +53,7 @@ test('labels: classroom numbers, facility icons (one per name and floor for wate
   assert.deepEqual(spaceLabel(sp('A/1F/501', 'classroom', '教室', '001', '501')), { text: '501' });
   assert.equal(spaceLabel(sp('A/1F/x', 'classroom', '教室', '001')), null);
   assert.equal(spaceLabel(sp('A/1F/c', 'service', '儲藏室', '005')), null);
-  assert.deepEqual(spaceLabel(sp('A/1F/s', 'vertical', '樓梯', '504')), { text: 'stairs', kind: 'fac fac-stairs', priority: 1.2, fadeIn: [6, 8.5] });
+  assert.deepEqual(spaceLabel(sp('A/1F/s', 'vertical', '樓梯', '504')), { text: 'stairs', kind: 'fac fac-stairs', priority: 1.2, fadeIn: [2.5, 3.2] });
   assert.equal(spaceLabel(sp('A/1F/e', 'vertical', '無障礙電梯', '503')).kind, 'fac fac-elevator a11y');
   assert.equal(spaceLabel(sp('A/1F/w', 'restroom', '行動不便兼親子廁所', '501')).kind, 'fac fac-restroom a11y');
   assert.equal(spaceLabel(sp('A/1F/s2', 'classroom', '室外直通樓梯', '001', '1')).kind, 'fac fac-stairs');
@@ -119,7 +119,7 @@ test('the wrapped source groups each floor; the hook draws only each group lead,
   assert.equal(await source.floor('GH', '1F'), doc);
   const label = createSpaceLabel(source.groups);
   const sp = (id, type) => ({ key: `GH/1F/${id}`, id, cls: 'restroom', type, category: '501', buildingId: 'GH', floorId: '1F' });
-  assert.deepEqual(label(sp('W1', '男廁')), { text: 'restroom', kind: 'fac fac-restroom a11y', priority: 1.4, fadeIn: [6, 8.5], at: [200, 0] });
+  assert.deepEqual(label(sp('W1', '男廁')), { text: 'restroom', kind: 'fac fac-restroom a11y', priority: 1.4, fadeIn: [2.5, 3.2], at: [200, 0] });
   assert.equal(label(sp('W2', '無障礙廁所')), null);
   assert.deepEqual(label(sp('W1', '男廁')), label(sp('W1', '男廁')), 'stable across rebuilds');
 });

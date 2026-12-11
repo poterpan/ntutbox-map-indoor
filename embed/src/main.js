@@ -57,6 +57,7 @@ function optionsFor(config, data) {
     spaceLabel: createSpaceLabel(source.groups),
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
+    debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug
     showSelection: true,
   };
 }

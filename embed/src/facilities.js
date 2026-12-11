@@ -94,6 +94,11 @@ export function withFacilityGroups(source, groups = new Map(), options) {
   };
 }
 
+// Screen density (px per metre) over which icons fade in. The default single-floor framing on a phone is 3.5–9 px/m
+// (CB, the largest floor plan, is the low end), so icons show without zooming; below ~2.5 px/m (zoomed out past the
+// default) they go. Density is kept down by merging (MERGE_DISTANCE_M) and by giving way to room numbers.
+export const FADE_IN = [2.5, 3.2];
+
 // When two icons would overlap, the more sought-after one stays (room numbers, at 2 and up, always win).
 const PRIORITY = { restroom: 1.4, elevator: 1.3, stairs: 1.2, shop: 1.15, water: 1.1 };
 
@@ -107,8 +112,7 @@ export function createSpaceLabel(groups) {
     const g = groups?.get(`${space.buildingId}/${space.floorId}`)?.get(String(space.id));
     if (g && !g.lead) return null;
     const a11y = g ? g.a11y : f.a11y;
-    // text: hidden by embed.css (the icon is a background); collision and density fading treat it like the
-    // engine's facility labels (fade in between 6 and 8.5 px per metre, after the room numbers).
-    return { text: f.kind, kind: `fac fac-${f.kind}${a11y ? ' a11y' : ''}`, priority: PRIORITY[f.kind], fadeIn: [6, 8.5], ...(g ? { at: g.at } : {}) };
+    // text: hidden by embed.css (the icon is a background).
+    return { text: f.kind, kind: `fac fac-${f.kind}${a11y ? ' a11y' : ''}`, priority: PRIORITY[f.kind], fadeIn: FADE_IN, ...(g ? { at: g.at } : {}) };
   };
 }
