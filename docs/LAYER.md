@@ -116,7 +116,7 @@ createIndoorLayer({
                                                // 函式：宿主分組（見下「高樓」）
   badgeText?: (floor: FloorStats & { floors? }) => string | null,  // 徽章字；null＝不顯示。收合的一格帶 floors。setOccupancy 後會再叫
   selectable?: (space: SpaceInfo) => boolean,  // 預設只有教室；能選的空間有 key、pick 回 kind 'room'、可 setSelected／roomBox
-  spaceLabel?: (space: SpaceInfo) => { text, priority?, kind?, fadeIn? } | null,  // 取代預設標籤（正門除外），每個 key 一個
+  spaceLabel?: (space: SpaceInfo) => { text, priority?, kind?, fadeIn?, at? } | null,  // 取代預設標籤（正門除外），每個 key 一個；at＝標籤位置（來源座標），預設空間中心
   spaceClass?: (space: SpaceInfo) => SpaceClass | null,  // 改畫法；'room'＝具名地點：place 色、教室高度、邊線（不加矮牆）
   badgeAnchor?: 'middle' | 'near',             // 透視宿主用 near：徽章在總覽靠相機那側，不壓到下面的樓層
   slab?: 'footprint' | 'spaces',               // 樓板：預設建築輪廓（或超出輪廓的樓層的凸包）；spaces＝由空間組成（見下「樓板」）

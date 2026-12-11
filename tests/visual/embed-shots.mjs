@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { PNG } from 'pngjs';
 
 const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(`--${n}`); return i < 0 ? null : args[i + 1]; };
@@ -75,15 +76,33 @@ try {
     return null;
   };
   // Until two consecutive frames are identical (flights, fades and label transitions done).
+  // Same picture: identical, or off by at most 2 levels per channel (GPU noise seen in dark mode: 14 px off by 1).
+  const samePicture = (x, y) => {
+    if (x.equals(y)) return true;
+    const [a, b] = [PNG.sync.read(x), PNG.sync.read(y)];
+    if (a.width !== b.width || a.height !== b.height) return false;
+    for (let k = 0; k < a.data.length; k++) if (Math.abs(a.data[k] - b.data[k]) > 2) return false;
+    return true;
+  };
   const shot = async name => {
     let prev = null;
-    for (let i = 0; i < 20; i++) {
+    // Up to ~8 s: a colour-scheme change rebuilds the map and its labels fade back in.
+    for (let i = 0; i < 32; i++) {
       const buf = await frameEl.screenshot({ animations: 'disabled' });
-      if (prev && buf.equals(prev)) { await writeFile(join(outDir, `${name}.png`), buf); return; }
+      if (prev && samePicture(buf, prev)) { await writeFile(join(outDir, `${name}.png`), buf); return; }
       prev = buf;
       await page.waitForTimeout(250);
     }
-    failures.push(`${name}: never stabilised`);
+    const last = await frameEl.screenshot({ animations: 'disabled' });
+    await writeFile(join(outDir, `${name}.unstable.png`), last);
+    const [a, b] = [PNG.sync.read(prev), PNG.sync.read(last)];
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (let k = 0; k < a.data.length; k += 4) {
+      if (a.data[k] === b.data[k] && a.data[k + 1] === b.data[k + 1] && a.data[k + 2] === b.data[k + 2]) continue;
+      const i = k / 4, x = i % a.width, y = Math.floor(i / a.width);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    failures.push(`${name}: never stabilised (changing area ${x1 < 0 ? 'none in the last pair' : `${x0},${y0}–${x1},${y1} device px`})`);
     await writeFile(join(outDir, `${name}.png`), prev);
   };
 
@@ -156,6 +175,9 @@ try {
   console.log('facility icons shown', JSON.stringify(fac.reduce((m, c) => ({ ...m, [c]: (m[c] || 0) + 1 }), {})));
   if (fac.length < 3) failures.push(`only ${fac.length} facility icons on GH 1F`);
   if (!fac.some(c => c.includes('a11y'))) failures.push('no accessible facility marked on GH 1F');
+  await expectOk('showBuilding', { building: 'CB', floor: '4F', animated: false });
+  await extra('cb-4f-facilities');
+  await expectOk('showBuilding', { building: 'GH', floor: '1F', animated: false });
   await expectOk('configure', { colorScheme: 'dark' });
   await extra('dark-floor-facilities');
   const campusOrStack = async () => frame.locator('.label.fac').evaluateAll(els => els.filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .02).length);

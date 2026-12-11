@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { badgeText, localizeBuildings, stringsFor, toSimplified } from '../embed/src/strings.js';
-import { createSpaceLabel, facilityOf } from '../embed/src/facilities.js';
+import { createSpaceLabel, facilityOf, groupFacilities, withFacilityGroups } from '../embed/src/facilities.js';
 import { localeFromLanguage } from '../embed/src/bridge.js';
 
 test('locale from the WebView language', () => {
@@ -53,15 +53,10 @@ test('labels: classroom numbers, facility icons (one per name and floor for wate
   assert.deepEqual(spaceLabel(sp('A/1F/501', 'classroom', '教室', '001', '501')), { text: '501' });
   assert.equal(spaceLabel(sp('A/1F/x', 'classroom', '教室', '001')), null);
   assert.equal(spaceLabel(sp('A/1F/c', 'service', '儲藏室', '005')), null);
-  assert.deepEqual(spaceLabel(sp('A/1F/s', 'vertical', '樓梯', '504')), { text: 'stairs', kind: 'fac fac-stairs', priority: 1, fadeIn: [6, 8.5] });
+  assert.deepEqual(spaceLabel(sp('A/1F/s', 'vertical', '樓梯', '504')), { text: 'stairs', kind: 'fac fac-stairs', priority: 1.2, fadeIn: [6, 8.5] });
   assert.equal(spaceLabel(sp('A/1F/e', 'vertical', '無障礙電梯', '503')).kind, 'fac fac-elevator a11y');
   assert.equal(spaceLabel(sp('A/1F/w', 'restroom', '行動不便兼親子廁所', '501')).kind, 'fac fac-restroom a11y');
   assert.equal(spaceLabel(sp('A/1F/s2', 'classroom', '室外直通樓梯', '001', '1')).kind, 'fac fac-stairs');
-  // A restaurant split into many spaces on one floor: one icon, the same one after a rebuild.
-  assert.equal(spaceLabel(sp('A/1F/r1', 'service', '綠光庭園餐廳', '010')).kind, 'fac fac-shop');
-  assert.equal(spaceLabel(sp('A/1F/r2', 'service', '綠光庭園餐廳', '010')), null);
-  assert.equal(spaceLabel(sp('A/1F/r1', 'service', '綠光庭園餐廳', '010')).kind, 'fac fac-shop');
-  assert.equal(spaceLabel(sp('A/2F/r3', 'service', '綠光庭園餐廳', '010')).kind, 'fac fac-shop');
   assert.deepEqual(['zh-Hant', 'zh-Hans', 'en'].map(l => stringsFor(l).entrance), ['正門', '正门', 'Entrance']);
 });
 
@@ -91,4 +86,40 @@ test('facility rules on the names the campus data uses', () => {
   assert.equal(kind('哺乳室', '509'), null);
   assert.equal(facilityOf({ type: '緊急升降機L1兼用行動不便電梯', category: '503' }).a11y, true);
   assert.equal(facilityOf({ type: '女廁', category: '501' }).a11y, false);
+});
+
+// Square space of side 2 m centred at (x, y) metres, planar cm like the CDN data.
+const room = (id, name, c, x, y) => ({ properties: { spaceId: id, name, category1: c },
+  geometry: { type: 'MultiPolygon', coordinates: [[[[x * 100 - 100, y * 100 - 100], [x * 100 + 100, y * 100 - 100], [x * 100 + 100, y * 100 + 100], [x * 100 - 100, y * 100 + 100]]]] } });
+
+test('nearby facilities of one kind share one icon at the group centre; accessible if any member is', () => {
+  const g = groupFacilities([
+    room('W1', '男廁', '501', 0, 0), room('W2', '女廁', '501', 5, 0), room('W3', '無障礙廁所', '501', 10, 0), // chain 0–5–10
+    room('W4', '廁所', '501', 30, 0),                                                                       // alone
+    room('E1', '電梯', '503', 2, 2),                                                                        // other kind: not merged
+    room('R1', '綠光庭園餐廳', '010', 0, 50), room('R2', '綠光庭園餐廳', '010', 40, 50),                    // same name: one
+    room('X', '儲藏室', '005', 1, 1),
+  ]);
+  assert.deepEqual(g.get('W1'), { lead: true, at: [500, 0], a11y: true, size: 3 });
+  assert.equal(g.get('W2').lead, false);
+  assert.equal(g.get('W3').lead, false);
+  assert.deepEqual(g.get('W4'), { lead: true, at: [3000, 0], a11y: false, size: 1 });
+  assert.equal(g.get('E1').size, 1);
+  assert.deepEqual(g.get('R1'), { lead: true, at: [2000, 5000], a11y: false, size: 2 });
+  assert.equal(g.has('X'), false);
+  // Threshold: 8 m apart merges, 9 m does not.
+  assert.equal(groupFacilities([room('a', '電梯', '503', 0, 0), room('b', '電梯', '503', 8, 0)]).get('a').size, 2);
+  assert.equal(groupFacilities([room('a', '電梯', '503', 0, 0), room('b', '電梯', '503', 9, 0)]).get('a').size, 1);
+});
+
+test('the wrapped source groups each floor; the hook draws only each group lead, at the centre', async () => {
+  const doc = { type: 'FeatureCollection', features: [room('W1', '男廁', '501', 0, 0), room('W2', '無障礙廁所', '501', 4, 0)] };
+  const source = withFacilityGroups({ frame: 'planar-cm', load: async () => ({}), floor: async () => doc });
+  assert.equal(source.frame, 'planar-cm');
+  assert.equal(await source.floor('GH', '1F'), doc);
+  const label = createSpaceLabel(source.groups);
+  const sp = (id, type) => ({ key: `GH/1F/${id}`, id, cls: 'restroom', type, category: '501', buildingId: 'GH', floorId: '1F' });
+  assert.deepEqual(label(sp('W1', '男廁')), { text: 'restroom', kind: 'fac fac-restroom a11y', priority: 1.4, fadeIn: [6, 8.5], at: [200, 0] });
+  assert.equal(label(sp('W2', '無障礙廁所')), null);
+  assert.deepEqual(label(sp('W1', '男廁')), label(sp('W1', '男廁')), 'stable across rebuilds');
 });

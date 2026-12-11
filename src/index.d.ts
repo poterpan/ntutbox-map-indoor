@@ -273,6 +273,8 @@ export interface SpaceLabelSpec {
   kind?: string;
   /** Fade in between these screen densities [from, to] (px per metre), e.g. to hide long names on small rooms until zoomed in. */
   fadeIn?: [number, number];
+  /** Where to put the label, in source coordinates (same frame as the geometry). Default: the space's centroid. */
+  at?: [number, number];
 }
 
 export type PresentationMode = 'inplace' | 'stack' | 'floor';

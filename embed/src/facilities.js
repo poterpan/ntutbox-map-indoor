@@ -27,22 +27,88 @@ export function facilityOf(space) {
   return null;
 }
 
-// spaceLabel hook: classroom numbers, facility icons. A restaurant or tea room split into several GIS spaces with
-// the same name on one floor gets one icon (the first space seen; stable across rebuilds).
-export function createSpaceLabel() {
-  const firstOf = new Map(); // "building/floor/name" → space key
+// Facilities of the same kind closer than this (centre to centre, chained) share one icon at the group's centre:
+// a men's and a women's restroom side by side, a pair of lifts, a restaurant split into several GIS spaces.
+// Tuned on GH 1F and CB 4F (screenshots in tests/visual/embed-shots.mjs).
+export const MERGE_DISTANCE_M = 8;
+
+// Vertex average, like the engine's label position (src/layer/geometry.js centroidOfGeometry), in source units.
+function centroid(geometry) {
+  let sx = 0, sy = 0, n = 0;
+  const walk = a => { if (typeof a[0] === 'number') { sx += a[0]; sy += a[1]; n++; } else a.forEach(walk); };
+  walk(geometry.coordinates);
+  return n ? [sx / n, sy / n] : null;
+}
+
+// One floor's facilities → groups. features: the source's floor FeatureCollection features (properties spaceId,
+// name, category1; planar-cm geometry). unitsPerMetre: 100 for planar-cm. Same-named water points and shops are one
+// group wherever they are on the floor. Returns Map spaceId → { lead, at, a11y }: `lead` is the one space of its
+// group that carries the icon (the lowest spaceId, stable across rebuilds), `at` the group centre.
+export function groupFacilities(features, { unitsPerMetre = 100, mergeMetres = MERGE_DISTANCE_M } = {}) {
+  const items = [];
+  for (const f of features) {
+    const p = f.properties || {};
+    const fac = facilityOf({ type: p.name, category: p.category1 });
+    const c = fac && p.spaceId != null && centroid(f.geometry);
+    if (c) items.push({ id: String(p.spaceId), kind: fac.kind, a11y: fac.a11y, name: (p.name || '').trim(), c });
+  }
+  const parent = items.map((_, i) => i);
+  const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const join = (a, b) => { parent[find(a)] = find(b); };
+  const limit = mergeMetres * unitsPerMetre;
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], b = items[j];
+      if (a.kind !== b.kind) continue;
+      const sameName = (a.kind === 'water' || a.kind === 'shop') && a.name && a.name === b.name;
+      if (sameName || Math.hypot(a.c[0] - b.c[0], a.c[1] - b.c[1]) <= limit) join(i, j);
+    }
+  }
+  const groups = new Map();
+  items.forEach((it, i) => {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(it);
+  });
+  const out = new Map();
+  for (const members of groups.values()) {
+    const lead = members.reduce((a, b) => (b.id < a.id ? b : a)).id;
+    const at = [members.reduce((s, m) => s + m.c[0], 0) / members.length, members.reduce((s, m) => s + m.c[1], 0) / members.length];
+    const a11y = members.some(m => m.a11y);
+    for (const m of members) out.set(m.id, { lead: m.id === lead, at, a11y, size: members.length });
+  }
+  return out;
+}
+
+// Wraps a campus source so every floor it delivers is grouped before the engine builds it (the spaceLabel hook is
+// synchronous and only sees one space). Same load / floor results otherwise.
+export function withFacilityGroups(source, groups = new Map(), options) {
+  return {
+    ...(source.frame ? { frame: source.frame } : {}),
+    load: () => source.load(),
+    floor: (building, floor) => Promise.resolve(source.floor(building, floor)).then(doc => {
+      if (doc) groups.set(`${building}/${floor}`, groupFacilities(doc.features || [], options));
+      return doc;
+    }),
+    groups,
+  };
+}
+
+// When two icons would overlap, the more sought-after one stays (room numbers, at 2 and up, always win).
+const PRIORITY = { restroom: 1.4, elevator: 1.3, stairs: 1.2, shop: 1.15, water: 1.1 };
+
+// spaceLabel hook: classroom numbers, one facility icon per group (at its centre, accessible if any member is).
+export function createSpaceLabel(groups) {
   return space => {
     const f = facilityOf(space);
     // Classrooms keep their number; only stairs win over it (two stairs are filed as classrooms, 001).
     if (space.cls === 'classroom' && f?.kind !== 'stairs') return space.number ? { text: space.number } : null;
     if (!f) return null;
-    if (f.kind === 'water' || f.kind === 'shop') {
-      const k = `${space.buildingId}/${space.floorId}/${(space.type || '').trim()}`;
-      if (!firstOf.has(k)) firstOf.set(k, space.key);
-      if (firstOf.get(k) !== space.key) return null;
-    }
+    const g = groups?.get(`${space.buildingId}/${space.floorId}`)?.get(String(space.id));
+    if (g && !g.lead) return null;
+    const a11y = g ? g.a11y : f.a11y;
     // text: hidden by embed.css (the icon is a background); collision and density fading treat it like the
     // engine's facility labels (fade in between 6 and 8.5 px per metre, after the room numbers).
-    return { text: f.kind, kind: `fac fac-${f.kind}${f.a11y ? ' a11y' : ''}`, priority: 1, fadeIn: [6, 8.5] };
+    return { text: f.kind, kind: `fac fac-${f.kind}${a11y ? ' a11y' : ''}`, priority: PRIORITY[f.kind], fadeIn: [6, 8.5], ...(g ? { at: g.at } : {}) };
   };
 }

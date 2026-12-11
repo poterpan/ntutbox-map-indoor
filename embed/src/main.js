@@ -6,7 +6,7 @@ import '../../src/viewer/indoor-map.css';
 import './embed.css';
 import { createBridge, localeFromLanguage, normalizeConfig } from './bridge.js';
 import { badgeText, localizeBuildings, stringsFor } from './strings.js';
-import { createSpaceLabel } from './facilities.js';
+import { createSpaceLabel, withFacilityGroups } from './facilities.js';
 import { backgroundFor, themeFor } from './theme.js';
 
 /* global __EMBED_BUNDLE_VERSION__, __EMBED_ENGINE_VERSION__ */
@@ -54,14 +54,16 @@ function optionsFor(config, data) {
     colors,
     palette,
     badgeText: badgeText(config.locale, () => bridge.hasOccupancy),
-    spaceLabel: createSpaceLabel(),
+    spaceLabel: createSpaceLabel(source.groups),
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
     showSelection: true,
   };
 }
 
-const source = campusCdnSource(DATA_BASE);
+// Outside the app, ?facilityMerge=<metres> overrides the facility merge distance (tuning; 0 = no merging).
+const mergeParam = IN_APP ? null : new URLSearchParams(location.search).get('facilityMerge');
+const source = withFacilityGroups(campusCdnSource(DATA_BASE), new Map(), mergeParam === null ? undefined : { mergeMetres: Number(mergeParam) });
 const container = document.getElementById('map');
 
 let bridge;
