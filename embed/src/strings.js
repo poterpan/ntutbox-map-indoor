@@ -1,6 +1,6 @@
 // Text the embedded map draws, per app locale. Only what people decide with: room numbers (not translated),
-// floor badges, the entrance marker and the campus building names. Facility labels (stairs, lifts, WC) and
-// the "xF–yF 沒有教室" markers are left out (embed.css hides the markers).
+// floor badges, the entrance marker and the campus building names. Facilities are icons (facilities.js), and the
+// "xF–yF 沒有教室" markers are left out (embed.css hides them).
 
 const STRINGS = {
   'zh-Hant': { entrance: '正門', available: '沒排課' },
@@ -19,19 +19,15 @@ export function badgeText(locale, hasOccupancy) {
   return f => (hasOccupancy() && f.total ? `${f.id} · ${f.available}/${f.total} ${word}` : f.id);
 }
 
-// Classrooms keep their number; every other space gets no label.
-export function spaceLabel(space) {
-  return space.cls === 'classroom' && space.number ? { text: space.number } : null;
-}
-
-// Building names on the campus white model come from options.buildings[id].short (三教, 綜科…). The campus data
-// has no short English names (only long official ones, which covered the whole campus at phone size), so English
-// keeps the Chinese short names, as on the campus signs, until the data gets English short names.
+// Building names on the campus white model come from options.buildings[id].short (三教, 綜科…). English uses the
+// data's English short name (shortEn) and falls back to the Chinese short name, as on the campus signs, for
+// buildings without one (the long official nameEn covered the whole campus at phone size).
 export function localizeBuildings(buildings, locale) {
   const out = {};
   for (const [id, b] of Object.entries(buildings)) {
     const short = b.short || b.name;
-    out[id] = { ...b, short: locale === 'zh-Hans' ? toSimplified(short) : short };
+    const text = locale === 'en' ? (b.shortEn || short) : locale === 'zh-Hans' ? toSimplified(short) : short;
+    out[id] = { ...b, short: text };
   }
   return out;
 }

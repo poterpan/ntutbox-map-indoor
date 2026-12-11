@@ -152,15 +152,19 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 - 頁面**只畫地圖**：沒有任何自己的 HTML UI（按鈕、圖例、HUD、說明文字、載入動畫）。引擎的樓層列與指北針關掉
   （`createIndoorMap({chrome:false})`），樓層切換由原生呼叫 `showBuilding`。
 - 地圖上的文字只留做決定用的：房號（不翻譯）、整棟圖的樓層徽章、1F 的正門標記、校園層的大樓簡稱。
-  樓梯／電梯／WC 標籤與「xF–yF 沒有教室」跳層標記不畫。
+  「xF–yF 沒有教室」跳層標記不畫。
 
   | | zh-Hant | zh-Hans | en |
   |---|---|---|---|
   | 樓層徽章（有 occupancy） | `3F · 5/12 沒排課` | `3F · 5/12 没排课` | `3F · 5/12 free` |
   | 樓層徽章（沒有 occupancy） | `3F` | `3F` | `3F` |
   | 正門 | 正門 | 正门 | Entrance |
-  | 大樓 | 資料的 `short`（三教） | 逐字轉簡體（`embed/src/strings.js`，缺字保留繁體） | 同 zh-Hant（資料沒有英文簡稱；完整英文名在手機上會蓋滿校園） |
+  | 大樓 | 資料的 `short`（三教） | `short` 逐字轉簡體（`embed/src/strings.js`，缺字保留繁體） | 資料的 `shortEn`；該棟沒有時退回 `short` |
 
+- 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
+  無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
+  `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層同名的飲水點或店家（一間餐廳被切成多塊）只標一個。
+  圖示跟引擎原本的設施標籤一樣依像素密度淡入（每公尺 6–8.5 px），避讓房號；校園層與整棟圖不顯示。
 - 狀態配色與排課站 `/rooms/` 一致：free 綠、soon 黃、busy 灰、unknown 淡灰。深色模式是另一組同語意的色
   （`embed/src/theme.js`、`embed/src/embed.css`），深色時頁面底色是 `#121316`，載入前也不會閃白。
 - 不載 3D 模型（GLB）。

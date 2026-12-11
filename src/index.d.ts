@@ -14,6 +14,8 @@ export function floorRank(id: string): number;
 export interface BuildingConfig {
   name: string;
   short?: string;
+  /** English short name (campus data `shortEn`, when the building has one). The engine itself draws `short`. */
+  shortEn?: string;
   /** Compass side of the main entrance (0 = north, 90 = east). Views are oriented from it. */
   entranceBearing?: number;
   entranceConfirmed?: boolean;

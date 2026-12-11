@@ -146,6 +146,24 @@ try {
   await expectOk('focusRoom', { room: 'CB/4F/414', animated: false });
   await waitEvent(e => e.type === 'view' && e.level === 'floor' && e.building === 'CB' && e.floor === '4F', 'focusRoom floor view');
   await extra('focus-cb-414-bottom-inset');
+  // Facility icons on a single floor (GH 1F has every kind: stairs, lifts, restrooms, water, shops, accessible ones).
+  await expectOk('configure', { colorScheme: 'light', locale: 'zh-Hant' });
+  await expectOk('showBuilding', { building: 'GH', floor: '1F', animated: false });
+  await shot('6-floor-facilities');
+  const fac = await frame.locator('.label.fac').evaluateAll(els => els
+    .filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5)
+    .map(e => e.className.replace(/^label /, '')));
+  console.log('facility icons shown', JSON.stringify(fac.reduce((m, c) => ({ ...m, [c]: (m[c] || 0) + 1 }), {})));
+  if (fac.length < 3) failures.push(`only ${fac.length} facility icons on GH 1F`);
+  if (!fac.some(c => c.includes('a11y'))) failures.push('no accessible facility marked on GH 1F');
+  await expectOk('configure', { colorScheme: 'dark' });
+  await extra('dark-floor-facilities');
+  const campusOrStack = async () => frame.locator('.label.fac').evaluateAll(els => els.filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .02).length);
+  await expectOk('showBuilding', { building: 'GH', floor: null, animated: false });
+  await page.waitForTimeout(600);
+  if (await campusOrStack()) failures.push('facility icons visible in the building overview');
+  await expectOk('configure', { colorScheme: 'light' });
+
   // A timetable right after an un-animated showBuilding / focusRoom: with only CB 4F's rooms, the set of floors
   // with rooms changes, the building is rebuilt and 4F moves in the layout; the camera must follow it.
   // Every combination of {showBuilding, focusRoom} × {no inset, 320 px bottom panel} × {phone 390×844, the app's

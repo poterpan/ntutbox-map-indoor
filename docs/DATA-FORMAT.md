@@ -46,7 +46,10 @@ current.json  →  manifest.<hash>.json  →  buildings.<hash>.json
 
 - 全校 52 棟都有 `outline`；只有 31 棟有室內資料的才有 `floors`（由下到上排序，同 `floorRank`）。
 - `entrance.bearing`：主入口在建物的哪一側（0 = 北、90 = 東）。只有人工確認過的才有；沒有這個欄位時，`campusCdnSource` 當作朝北（0）並標 `entranceConfirmed: false`。
-- `aliases`、`nameEn`、`short`、`campus` 有值才出現。
+- `aliases`、`nameEn`、`short`、`shortEn`、`campus` 有值才出現。
+- `short`：中文簡稱（三教、綜科），地圖上的大樓標籤用它。`shortEn`（字串，可選）：英文簡稱，給英文介面的大樓標籤用；
+  沒有英文簡稱的建物不帶這個欄位，讀的一方退回 `short`。`nameEn` 是完整英文名稱，太長，不當標籤。
+  `campusCdnSource` 把 `shortEn` 原樣放進 `buildings[id].shortEn`（沒有就沒有這個屬性）。
 
 ## `indoor/<棟>/<層>.json`
 

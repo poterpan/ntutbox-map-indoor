@@ -5,7 +5,8 @@ import { campusCdnSource } from '../../src/data/sources.js';
 import '../../src/viewer/indoor-map.css';
 import './embed.css';
 import { createBridge, localeFromLanguage, normalizeConfig } from './bridge.js';
-import { badgeText, localizeBuildings, spaceLabel, stringsFor } from './strings.js';
+import { badgeText, localizeBuildings, stringsFor } from './strings.js';
+import { createSpaceLabel } from './facilities.js';
 import { backgroundFor, themeFor } from './theme.js';
 
 /* global __EMBED_BUNDLE_VERSION__, __EMBED_ENGINE_VERSION__ */
@@ -53,7 +54,7 @@ function optionsFor(config, data) {
     colors,
     palette,
     badgeText: badgeText(config.locale, () => bridge.hasOccupancy),
-    spaceLabel,
+    spaceLabel: createSpaceLabel(),
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
     showSelection: true,
