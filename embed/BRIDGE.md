@@ -163,7 +163,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 - 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
   無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
-  `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層同名的飲水點或店家（一間餐廳被切成多塊）只標一個。
+  `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層、同一類、中心相距 8 m 內（連鎖）的設施合併成一個圖示，放在群組中心，群組裡有一處無障礙就帶記號
+  （男女廁並排、成對的電梯只剩一個）；同名的飲水點或店家（一間餐廳被切成多塊）不論距離都算一組。門檻是 `MERGE_DISTANCE_M`。
   圖示跟引擎原本的設施標籤一樣依像素密度淡入（每公尺 6–8.5 px），避讓房號；校園層與整棟圖不顯示。
 - 狀態配色與排課站 `/rooms/` 一致：free 綠、soon 黃、busy 灰、unknown 淡灰。深色模式是另一組同語意的色
   （`embed/src/theme.js`、`embed/src/embed.css`），深色時頁面底色是 `#121316`，載入前也不會閃白。
