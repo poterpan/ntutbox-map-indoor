@@ -1,17 +1,19 @@
 // Builds the embedded map into embed/dist/ in the CDN layout (embed/BRIDGE.md §發布):
 //   dist/bundles/<bundle_version>/…   the page (Vite build of embed/)
 //   dist/manifest.<sha12>.json        every file's sha256 and size
-//   dist/current.json                 points at the manifest; signed when MAP_EMBED_SIGNING_KEY is set
-// Without the key the dist is unsigned (current.json signature/key_id null, plus an UNSIGNED file): fine for local
-// testing and for the copy built into the app, never for the CDN (publish.mjs refuses it).
+//   dist/current.json                 points at the manifest; unsigned (signature/key_id null, plus an UNSIGNED file)
+// Building never sees the signing key: Vite, Rollup and their plugins run here. sign.mjs (node:crypto only) signs
+// the finished dist afterwards. Unsigned is fine for local testing and the app's built-in copy; publish.mjs refuses it.
 //   node embed/scripts/build.mjs            EMBED_BUNDLE_VERSION=1.20261211.93000 overrides the version
 import { execFileSync } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { buildManifest, bundleVersionFor, currentFor, manifestName, serialize, signManifest, SEMVER } from './manifest.mjs';
+import { buildManifest, bundleVersionFor, currentFor, manifestName, serialize, SEMVER } from './manifest.mjs';
 
+// The key is never in this process (Vite and plugins run here); fail loudly if a caller passes it anyway.
+if (process.env.MAP_EMBED_SIGNING_KEY) throw new Error('MAP_EMBED_SIGNING_KEY must not be set while building; sign with embed/scripts/sign.mjs');
 const EMBED = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(EMBED, '..');
 const DIST = join(EMBED, 'dist');
@@ -51,12 +53,10 @@ await build({
 
 const manifest = await buildManifest(bundleDir, { bundleVersion, engineVersion, publishedAt: new Date().toISOString() });
 const manifestBytes = serialize(manifest);
-const key = process.env.MAP_EMBED_SIGNING_KEY;
-const signed = key ? signManifest(manifestBytes, key) : null;
 await writeFile(join(DIST, manifestName(manifestBytes)), manifestBytes);
-await writeFile(join(DIST, 'current.json'), serialize(currentFor(manifestBytes, signed)));
-if (!signed) await writeFile(join(DIST, 'UNSIGNED'), 'Built without MAP_EMBED_SIGNING_KEY: for local use and the app\'s built-in copy only.\n');
+await writeFile(join(DIST, 'current.json'), serialize(currentFor(manifestBytes, null)));
+await writeFile(join(DIST, 'UNSIGNED'), 'Not signed: for local use and the app\'s built-in copy only (embed/scripts/sign.mjs signs it).\n');
 
 const bytes = manifest.files.reduce((n, f) => n + f.bytes, 0);
 console.log(`embed ${bundleVersion} (engine ${engineVersion}): ${manifest.files.length} files, ${(bytes / 1024).toFixed(0)} KB, `
-  + `${signed ? `signed with key ${signed.key_id}` : 'UNSIGNED'} -> ${DIST}`);
+  + `UNSIGNED -> ${DIST}`);

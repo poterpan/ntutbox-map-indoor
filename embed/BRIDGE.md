@@ -46,10 +46,15 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   - `key_id` ＝ 原始 32 位元組公鑰的 SHA-256 前 8 位元組，hex（16 字元）。App 內建「key_id → 公鑰」清單，輪替時先在 App 加新公鑰。
   - CryptoKit：`Curve25519.Signing.PublicKey(rawRepresentation: base64 解出的 32 位元組).isValidSignature(sig, for: manifestBytes)`。
   - 私鑰（PKCS#8 PEM）只在 GitHub Environment `cdn-embed` 的 secret；`embed/scripts/keygen.mjs` 產生，見 `docs/RELEASING.md`。
+  - 建置與簽章分開：`build.mjs`（Vite、Rollup、plugin 在這裡跑）永遠產出未簽章版本，環境裡有私鑰就直接失敗；
+    `sign.mjs` 只用 node:crypto／node:fs 對完成的 dist 簽章。CI 裡私鑰只出現在簽章那一步的 env，安裝用 `npm ci --ignore-scripts`。
 - **未簽章版本**：沒有私鑰時（本地、App 內建版）`signature` 與 `key_id` 是 `null`，`dist/` 多一個 `UNSIGNED` 檔。
   App 對內建版不驗簽章（它在 App 簽章範圍內）；CDN 上的版本一律要驗，`null` 就是不合格。上傳腳本拒絕上傳未簽章的 dist。
 - **上傳順序**：bundle 檔案 → manifest → `current.json`。已存在的不可變物件：內容相同（物件 metadata `sha256`）就略過，不同就中止。
-  舊版本不刪（App 可能正在下載）。
+  舊版本不刪（App 可能正在下載）。上傳前先讀線上的 `current.json`：線上版本比這次新就拒絕（在舊 commit 上 Re-run 不會把 pointer 指回舊版）。
+- **已知限制**：`current.json` 本身沒有簽章，也沒有有效期限。能改 CDN 的人可以讓 App 停在某個舊的、但簽章合法的版本
+  （凍結），簽章擋不下來。降版由 App 端擋：本機記錄接受過的最高版本（highestAccepted），比它舊的 CDN 版本一律不換。
+  要擋凍結，得對 pointer 簽章並加 `expires`，App 過期就不信；目前先不做。
 
 ## 2. App 端選版與更新
 
@@ -133,7 +138,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
    - 資料抓不到（離線又沒快取）→ `error{code:"data-unavailable", fatal:false}`。之後任何導覽方法或系統恢復連線
      （`online` 事件）會再試，成功就送 `view`。
    - WebGL 不可用 → `error{code:"webgl-unavailable", fatal:false}`。App 顯示自己的替代畫面。
-   - 其他例外（程式壞了）→ `error{code:"mount-failed", fatal:true}`，App 標壞該版本並退回。
+   - 建立引擎時的例外（程式壞了）→ `error{code:"mount-failed", fatal:true}`，App 標壞該版本並退回。
+   - 處理或繪製資料時的例外（資料格式異常，不是版本壞了）→ `error{code:"data-error", fatal:false}`。
 5. `ready` 之前任何未捕捉的例外 → `error{code:"script-error", fatal:true}`；之後的 → `fatal:false`。
    腳本根本沒載入（檔案壞、語法錯）→ 什麼都不送，8 秒逾時退回。
 
@@ -142,7 +148,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 | code | fatal | 意思 | App 建議處理 |
 |---|---|---|---|
 | `script-error` | `ready` 前 true，之後 false | 未捕捉的例外 | true：標壞該版本並退回 |
-| `mount-failed` | true | 建立引擎時的非預期例外（啟動或 configure 重建時） | 標壞該版本並退回 |
+| `mount-failed` | true | 建立引擎時的非預期例外（啟動或 configure 重建時），資料還沒交給引擎 | 標壞該版本並退回 |
+| `data-error` | false | 資料到了之後，整理或繪製時的例外（多半是資料格式異常） | 「地圖資料有問題」，不標壞版本 |
 | `webgl-unavailable` | false | 裝置或 WebView 不能建立 WebGL | 原生替代畫面（清單） |
 | `data-unavailable` | false | campus 資料（current.json／manifest／buildings.json）抓不到 | 「地圖資料暫時載入不了」，可重試 |
 | `building-unavailable` | false | 某棟的樓層資料抓不到（`message` 前綴棟代號）；原本的畫面還在 | 短暫提示 |

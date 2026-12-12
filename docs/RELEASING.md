@@ -45,8 +45,8 @@ workflow 看到版本已在 npm 上會直接跳過：
 ### 每次發布
 
 1. `embed/` 或 `src/` 的變更合進 main → `.github/workflows/embed-publish.yml` 先跑測試，再等 `cdn-embed` 的核准。
-2. 到 Actions 那次 run 按 **Review deployments → Approve**。核准後：建置 → 用私鑰簽 manifest → 照 App 的方式驗證 →
-   上傳 R2（bundle 檔案 → manifest → `current.json` 最後）。不想發就 Reject，CDN 不變。
+2. 到 Actions 那次 run 按 **Review deployments → Approve**。核准後：建置（沒有私鑰）→ 另一步用私鑰簽 manifest → 照 App 的方式驗證 →
+   上傳 R2（bundle 檔案 → manifest → `current.json` 最後；線上版本比較新就拒絕）。不想發就 Reject，CDN 不變。只有 main 會發布。
 3. 只想看會上傳什麼：Actions → embed-publish → Run workflow，勾 `dry_run`（仍要核准，因為要用私鑰簽章）。
 4. 出問題要退回：App 遇到 8 秒沒 `ready` 或 `fatal` 錯誤會自己退回上一版或內建版；要讓所有人退回，就在 main revert
    後再發一次（版本號取自 commit 時間，revert 的 commit 比較新，App 會換過去）。

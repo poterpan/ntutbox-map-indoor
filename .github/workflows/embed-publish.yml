@@ -31,34 +31,41 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts # nothing here needs install scripts; dependency code runs only in build / test
       - run: npm test
 
   publish:
     needs: [test]
+    # Only main publishes, whatever the Environment's branch rule says.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: cdn-embed
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts # nothing here needs install scripts; dependency code runs only in build / test
 
-      # bundle_version comes from this commit's time (embed/BRIDGE.md); the key never touches disk.
-      - name: Build and sign
+      # bundle_version comes from this commit's time (embed/BRIDGE.md). No key in this step: Vite, Rollup and their
+      # plugins run here.
+      - name: Build (unsigned)
+        run: node embed/scripts/build.mjs
+
+      # The key exists only in this step's environment, and only node:crypto / node:fs run in it.
+      - name: Sign
         env:
           MAP_EMBED_SIGNING_KEY: ${{ secrets.MAP_EMBED_SIGNING_KEY }}
         run: |
           if [[ -z "$MAP_EMBED_SIGNING_KEY" ]]; then echo "::error::secret MAP_EMBED_SIGNING_KEY is not set in environment cdn-embed"; exit 1; fi
-          node embed/scripts/build.mjs
+          node embed/scripts/sign.mjs embed/dist
 
       - name: Verify like the app
         env:

@@ -177,11 +177,17 @@ export function createBridge(deps) {
   }
 
   // Build the engine for the current config. restore = the view (and room) to come back to after a rebuild.
+  // Which step failed decides the error (mountErrorMessage): 'data' fetching, 'options' / 'render' working on the
+  // data (a malformed file, not a broken bundle), 'engine' creating the engine (the bundle itself).
+  let stage = null;
   async function mount(restore = null) {
+    stage = 'data';
     data ??= await source.load();
     mountedConfig = config;
+    stage = 'options';
     const options = optionsFor(config, data);
     const building = restore?.building && options.buildings[restore.building] ? restore.building : defaultBuilding(options.buildings);
+    stage = 'engine';
     const m = createMap(container, {
       ...options,
       source,
@@ -193,6 +199,7 @@ export function createBridge(deps) {
       ...callbacks,
     });
     map = m;
+    stage = 'render';
     await m.ready;
     if (disposed || map !== m) return;
     if (restore?.view === 'floor' && restore.floor) await m.setView({ building, view: 'floor', floor: restore.floor, animate: false });
@@ -203,10 +210,13 @@ export function createBridge(deps) {
     await nextFrames(2); // the first complete frame is on screen
   }
 
+  // fatal (the app marks the bundle bad) only for an exception creating the engine; anything about the data is not.
   function mountErrorMessage(err) {
-    if (!data) return { type: 'error', code: 'data-unavailable', message: describe(err), fatal: false };
-    if (WEBGL.test(describe(err))) return { type: 'error', code: 'webgl-unavailable', message: describe(err), fatal: false };
-    return { type: 'error', code: 'mount-failed', message: describe(err), fatal: true };
+    const message = describe(err);
+    if (stage === 'data' || !data) return { type: 'error', code: 'data-unavailable', message, fatal: false };
+    if (WEBGL.test(message)) return { type: 'error', code: 'webgl-unavailable', message, fatal: false };
+    if (stage === 'engine') return { type: 'error', code: 'mount-failed', message, fatal: true };
+    return { type: 'error', code: 'data-error', message, fatal: false };
   }
 
   // Not mounted (data was unreachable): try again before running a command.

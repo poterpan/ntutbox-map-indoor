@@ -7,10 +7,11 @@
 // Uses the aws CLI against the R2 S3 endpoint. Bundle files and manifests are immutable: an object that already
 // exists is skipped when its recorded sha256 matches, and the run stops when it does not (version collision).
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { keyIdFor, publicKeyFromRaw, rawPublicKey, sha256, verifyDist } from './manifest.mjs';
+import { compareVersions, keyIdFor, publicKeyFromRaw, rawPublicKey, sha256, verifyDist } from './manifest.mjs';
 
 const PREFIX = 'v1'; // keys v1/current.json, v1/manifest.*.json, v1/bundles/…
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -69,7 +70,35 @@ async function put(localPath, key, { cacheControl, immutable }) {
   console.log(`put ${key}`);
 }
 
+// Never move the pointer backwards: re-running the workflow on an older commit must not point the app at an older
+// bundle than the one already published (the app also refuses downgrades, but the CDN should not offer one).
+async function remoteText(key) {
+  const dir = await mkdtemp(join(tmpdir(), 'embed-remote-'));
+  try {
+    aws('get-object', '--bucket', bucket, '--key', key, join(dir, 'body'));
+    return await readFile(join(dir, 'body'), 'utf8');
+  } catch (err) {
+    if (/NoSuchKey|Not Found|404/.test(String(err.stderr || err.message))) return null;
+    throw err;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 const version = manifest.bundle_version;
+if (dryRun && !process.env.R2_BUCKET) {
+  console.log('[dry-run] no R2 credentials: skipping the published-version check');
+} else {
+  const live = await remoteText(`${PREFIX}/current.json`);
+  if (live) {
+    const liveManifest = JSON.parse(await remoteText(`${PREFIX}/${JSON.parse(live).manifest}`) ?? '{}');
+    const liveVersion = liveManifest.bundle_version;
+    if (liveVersion && compareVersions(liveVersion, version) > 0) {
+      throw new Error(`the CDN already serves ${liveVersion}, newer than ${version}; refusing to move current.json back`);
+    }
+    console.log(`published now: ${liveVersion ?? 'unknown'}; publishing ${version}`);
+  } else console.log(`nothing published yet; publishing ${version}`);
+}
+
 for (const f of manifest.files) {
   await put(join(dist, 'bundles', version, f.path), `${PREFIX}/bundles/${version}/${f.path}`, { cacheControl: IMMUTABLE, immutable: true });
 }

@@ -114,6 +114,16 @@ test('ready does not wait for the data; a configure sent meanwhile needs no rebu
   assert.deepEqual(posted.map(m => m.level ?? m.type), ['ready', 'campus', 'building']);
 });
 
+test('an exception while drawing the data is not fatal (data-error), nor while preparing it', async () => {
+  const engine = fakeEngine();
+  const drawing = setup({ createMap: (c, o) => { const m = engine.createMap(c, o); m.ready = Promise.reject(new TypeError('bad polygon')); return m; } });
+  await drawing.bridge.start();
+  assert.deepEqual(drawing.posted.map(m => [m.type, m.code, m.fatal]), [['ready', undefined, undefined], ['error', 'data-error', false]]);
+  const preparing = setup({ load: async () => ({ ...CAMPUS, buildings: null }) });
+  await preparing.bridge.start();
+  assert.deepEqual(preparing.posted.map(m => [m.type, m.code, m.fatal]), [['ready', undefined, undefined], ['error', 'data-error', false]]);
+});
+
 test('an engine that cannot start is fatal (after ready); missing WebGL is not fatal', async () => {
   const broken = setup({ createMap: () => { throw new TypeError('x is not a function'); } });
   await broken.bridge.start();
