@@ -137,6 +137,7 @@ export function convertBuildings(doc) {
       short: b.short ?? b.name,
       entranceBearing: b.entrance?.bearing ?? 0,
       entranceConfirmed: !!b.entrance?.verified,
+      ...(b.shortEn ? { shortEn: b.shortEn } : {}),
     };
   }
   return { buildingIndex, buildingsData: { type: 'FeatureCollection', features }, buildings, frameInfo: doc.frame };

@@ -83,7 +83,7 @@ interface IndoorLayer {
   setOccupancy(o: Occupancy | null): boolean;  // 0.12 改材質色；教室集合變了才重建（回傳 true）
   setHoveredFloor(floorId | null): void;    // stack 模式 hover 淡化（現在的 setStackHover）
   setHovered(key | null): void;
-  setSelected(key | null): void;            // 新視覺（輪廓＋微染）；viewer 0.12 不呼叫
+  setSelected(key | null): void;            // 新視覺（輪廓＋微染）；viewer 只在 showSelection: true 時呼叫（嵌入頁）
   setEmissive(k: number): void;             // 0..1，emissive = 顏色 × k；室外夜間讓狀態色仍讀得出來
   buildingBox(id) / floorBox(id, floorId) / roomBox(key): THREE.Box3 | null;   // 世界座標、依目前 presentation 的落地版面
   floors(id): FloorStats[];
@@ -116,7 +116,7 @@ createIndoorLayer({
                                                // 函式：宿主分組（見下「高樓」）
   badgeText?: (floor: FloorStats & { floors? }) => string | null,  // 徽章字；null＝不顯示。收合的一格帶 floors。setOccupancy 後會再叫
   selectable?: (space: SpaceInfo) => boolean,  // 預設只有教室；能選的空間有 key、pick 回 kind 'room'、可 setSelected／roomBox
-  spaceLabel?: (space: SpaceInfo) => { text, priority?, kind?, fadeIn? } | null,  // 取代預設標籤（正門除外），每個 key 一個
+  spaceLabel?: (space: SpaceInfo) => { text, priority?, kind?, fadeIn?, at? } | null,  // 取代預設標籤（正門除外），每個 key 一個；at＝標籤位置（來源座標），預設空間中心
   spaceClass?: (space: SpaceInfo) => SpaceClass | null,  // 改畫法；'room'＝具名地點：place 色、教室高度、邊線（不加矮牆）
   badgeAnchor?: 'middle' | 'near',             // 透視宿主用 near：徽章在總覽靠相機那側，不壓到下面的樓層
   slab?: 'footprint' | 'spaces',               // 樓板：預設建築輪廓（或超出輪廓的樓層的凸包）；spaces＝由空間組成（見下「樓板」）
@@ -124,6 +124,7 @@ createIndoorLayer({
   spaceWalls?: (space: SpaceInfo) => boolean,  // 哪些空間圍矮牆；預設只有教室（排課站像素不變）。找路宿主可以給所有能選的地點
   hoverStyle?: { fade?, outline?, lift? },     // 整棟 hover 強調：其他層淡到 fade、該層 accent 外框＋浮起 lift×stackGap、
                                                // 畫在淡化層之後（完整不透明）、徽章 kind 加 ' hover'。null＝排課站原樣（其他層 .28）
+  entranceLabel?: string | null,               // 1F 入口標記的字，預設「正門」；null＝不畫（多語系宿主用）
 })
 layer.space(key): SpaceInfo | null             // 已載入棟的任何空間（能不能選都有）
 layer.spaces(buildingId): SpaceInfo[]          // 一個 key 一筆；之後給搜尋用

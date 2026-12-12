@@ -695,3 +695,17 @@ test('slab spaces: split → one plate each, small room its own plate, sliver dr
   assert.throws(() => make2({ slab: 'hull' }), /slab/);
   plain.dispose(); L.dispose();
 });
+
+test('entranceLabel: the 1F marker text, or no marker with null', async () => {
+  const text = async extra => {
+    const layer = make(extra);
+    await layer.load('TB');
+    await layer.setPresentation({ building: 'TB', mode: 'floor', floor: '1F', focusY: 0, floorGap: 3 });
+    const label = layer.labels().find(l => l.id === 'entrance:TB');
+    layer.dispose();
+    return label?.text ?? null;
+  };
+  assert.equal(await text({}), '正門');
+  assert.equal(await text({ entranceLabel: 'Entrance' }), 'Entrance');
+  assert.equal(await text({ entranceLabel: null }), null);
+});

@@ -373,8 +373,10 @@ export function buildFloor(ctx) {
     if (!spec || !spec.text) return;
     const p = feature.properties;
     const status = cls === 'classroom' && spec.kind === undefined;
+    // spec.at: a point in source coordinates (a host merging nearby spaces puts one label at the group's centre).
+    const at = Array.isArray(spec.at) && spec.at.length >= 2 ? project(spec.at) : null;
     const label = {
-      local: centroidOfGeometry(feature.geometry, project).setY(isRoomCls(cls) ? LABEL_Y : .46),
+      local: (at ? new THREE.Vector3(at[0], 0, at[1]) : centroidOfGeometry(feature.geometry, project)).setY(isRoomCls(cls) ? LABEL_Y : .46),
       text: String(spec.text), kind: spec.kind ?? (status ? roomStatus(occupancy, key || roomKey(p)) : 'poi'),
       key: key || undefined, role: 'room', floor: id, area: p.areaSquareMeters || 0, space: info.key, status,
     };
