@@ -2,14 +2,16 @@
 
 北科盒子 App 用 WKWebView 顯示這個頁面。頁面只畫地圖；外殼、時間選擇、面板、樓層切換都是原生的。
 這份是契約正本，以 2026-12-11 的開工草案為底，補上實作細節：bundle_version 規則、簽章格式、事件時序、錯誤碼。
-改介面要兩端一起改；不相容的改動要升 `bridge_major`，並在 `/map-embed/v2/` 另開一條發布路徑。
+改介面要兩端一起改；不相容的改動要升 `bridge_major`，並在同一網域的 `/v2/` 另開一條發布路徑。
 
 程式：`embed/src/main.js`（頁面入口）、`embed/src/bridge.js`（Bridge，DOM-free，有單元測試）、
 `embed/scripts/`（建置、簽章、驗證、上傳）。嵌入頁直接 import 本 repo 的 `src/`，不經 npm，**不進 npm 套件**。
 
 ## 1. 發布（CDN）
 
-基底 `https://cdn.ntutbox.com/map-embed/v1/`：
+基底 `https://map-embed.ntutbox.com/v1/`（專屬 R2 bucket `ntutbox-map-embed` 的自訂網域；物件鍵 `v1/…`）。
+嵌入頁不放在共用的 cdn.ntutbox.com bucket：R2 權杖只能限到 bucket、不能限到前綴，共用時其他服務任何一把權杖外洩都能改寫
+App 執行的頁面（簽章仍會擋下，但不該讓那條路存在）：
 
 ```
 current.json                          唯一會變的物件（Cache-Control: public, max-age=300），最後才寫

@@ -1,12 +1,13 @@
 name: embed-publish
 
-# Publishes the app's embedded map page (embed/, contract embed/BRIDGE.md) to cdn.ntutbox.com/map-embed/v1/.
+# Publishes the app's embedded map page (embed/, contract embed/BRIDGE.md) to https://map-embed.ntutbox.com/v1/
+# (its own R2 bucket, ntutbox-map-embed: a token for any other bucket cannot touch it).
 # The app downloads it in the background, checks the Ed25519 signature and every file's sha256, and uses it from
 # the next map opening; it always has a built-in copy, so a bad publish cannot leave it without a map.
 # - push to main touching embed/ or the engine (src/): test, then publish after approval
 # - workflow_dispatch: the same, by hand (dry_run only prints what would be uploaded)
 # The publish job runs in the GitHub Environment `cdn-embed` (required reviewer, holds the signing key and the R2
-# credentials); a push alone never reaches the CDN. Setup: docs/RELEASING.md「嵌入頁」.
+# credentials for that bucket only); a push alone never reaches the CDN. Setup: docs/RELEASING.md「嵌入頁」.
 on:
   push:
     branches: [main]

@@ -1,5 +1,7 @@
 // Uploads a built, signed dist to R2 (CI only: .github/workflows/embed-publish.yml). Order is what keeps the CDN
 // consistent for an app that reads it at any moment: bundle files → manifest → current.json last.
+// The embed has its own bucket (ntutbox-map-embed, served at https://map-embed.ntutbox.com/): R2 tokens are scoped
+// to buckets, not prefixes, so in a shared bucket any other leaked token could rewrite the page the app runs.
 //   node embed/scripts/publish.mjs [dist] [--dry-run]
 // Env: R2_BUCKET, CLOUDFLARE_ACCOUNT_ID, R2_S3_ACCESS_KEY_ID, R2_S3_SECRET_ACCESS_KEY, MAP_EMBED_PUBLIC_KEY.
 // Uses the aws CLI against the R2 S3 endpoint. Bundle files and manifests are immutable: an object that already
@@ -10,7 +12,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keyIdFor, publicKeyFromRaw, rawPublicKey, sha256, verifyDist } from './manifest.mjs';
 
-const PREFIX = 'map-embed/v1';
+const PREFIX = 'v1'; // keys v1/current.json, v1/manifest.*.json, v1/bundles/…
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const POINTER = 'public, max-age=300';
 const TYPES = {
@@ -33,6 +35,8 @@ const current = JSON.parse(await readFile(join(dist, 'current.json'), 'utf8'));
 const manifest = JSON.parse(await readFile(join(dist, current.manifest), 'utf8'));
 
 const bucket = env('R2_BUCKET');
+// Never into a shared bucket by a misconfigured variable.
+if (!dryRun && bucket !== 'ntutbox-map-embed') throw new Error(`R2_BUCKET is ${bucket}; the embed publishes only to ntutbox-map-embed`);
 const awsEnv = {
   ...process.env,
   AWS_ACCESS_KEY_ID: env('R2_S3_ACCESS_KEY_ID'),

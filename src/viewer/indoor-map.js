@@ -1193,7 +1193,7 @@ function viewInfo() {
 
 function renderFloorRail() {
   const rail = railEl;
-  rail.innerHTML = '';
+  rail.replaceChildren();
   // The overview already lists every floor (badges), so the rail only appears on a single floor.
   const hidden = !opts.chrome || currentView !== 'floor3d';
   rail.style.display = hidden ? 'none' : 'flex';

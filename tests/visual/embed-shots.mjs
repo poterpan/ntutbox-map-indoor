@@ -257,6 +257,59 @@ try {
   const canvases = await frame.locator('canvas').count();
   if (canvases) failures.push(`dispose left ${canvases} canvas`);
 
+  // Data is untrusted: names, short names, shortEn, room numbers and space names carrying markup must show as text
+  // and never run. A fake campus (one building, one floor) is served to the embed page through ?data=.
+  {
+    const P = '<img src=x onerror="window.__pwned=1">';
+    const sq = (x, y, s) => [[[[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]]]];
+    const files = {
+      'current.json': { schema_version: 1, revision: 1, manifest: 'manifest.f.json' },
+      'manifest.f.json': { files: { 'buildings.json': { path: 'buildings.f.json' }, 'indoor/X/1F.json': { path: 'indoor/X/1F.f.json' } } },
+      'buildings.f.json': { schema_version: 1, frame: { crs: 'EPSG:3826', origin: [302800, 2770400], unit: 'cm' }, buildings: [
+        { id: 'X', name: `大樓${P}`, short: `簡${P}`, shortEn: `En${P}`, campus: 'A', entrance: { bearing: 0, verified: true }, floors: ['1F'], outline: sq(0, 0, 4000) },
+      ] },
+      'indoor/X/1F.f.json': { schema_version: 1, building: 'X', floor: '1F', spaces: [
+        { id: 'X/1F/a', c: '001', n: `1${P}`, t: `教室${P}`, g: sq(200, 200, 1200) },
+        { id: 'X/1F/b', c: '501', t: `男廁${P}`, g: sq(1600, 200, 600) },
+        { id: 'X/1F/c', c: '010', t: `餐廳${P}`, g: sq(2400, 200, 1200) },
+        { id: 'X/1F/d', c: '505', t: `走道${P}`, g: sq(200, 1600, 3400) },
+      ] },
+    };
+    const p2 = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    p2.on('pageerror', e => failures.push(`untrusted page error: ${e.message}`));
+    await p2.route('**/fake-data/**', route => {
+      const key = new URL(route.request().url()).pathname.replace(/^\/fake-data\//, '');
+      if (files[key]) route.fulfill({ contentType: 'application/json', body: JSON.stringify(files[key]) });
+      else route.fulfill({ status: 404, body: '' });
+    });
+    await p2.route('**/x', route => { failures.push('the injected <img> was requested'); route.fulfill({ status: 404, body: '' }); });
+    await p2.goto(`${base}/embed/index.html?data=/fake-data`);
+    await p2.waitForFunction(() => window.ntutboxMap, null, { timeout: 20000 });
+    await p2.waitForTimeout(1500);
+    const texts = new Set();
+    const collect = async () => { for (const t of await p2.$$eval('.label', els => els.map(e => e.textContent))) texts.add(t); };
+    for (const locale of ['zh-Hant', 'zh-Hans', 'en']) {
+      await p2.evaluate(l => window.ntutboxMap.configure({ locale: l }), locale);
+      await p2.evaluate(() => window.ntutboxMap.showCampus({ animated: false }));
+      await p2.waitForTimeout(600);
+      await collect();
+      await p2.evaluate(() => window.ntutboxMap.showBuilding({ building: 'X', floor: null, animated: false }));
+      await p2.waitForTimeout(600);
+      await collect();
+      await p2.evaluate(() => window.ntutboxMap.showBuilding({ building: 'X', floor: '1F', animated: false }));
+      await p2.waitForTimeout(800);
+      await collect();
+    }
+    const pwned = await p2.evaluate(() => window.__pwned);
+    const imgs = await p2.$$eval('img', els => els.length);
+    const literal = [...texts].filter(t => t.includes(P));
+    console.log('untrusted data: labels with the payload as text', JSON.stringify(literal), 'img elements', imgs, '__pwned', pwned);
+    if (pwned !== undefined) failures.push('injected markup ran (__pwned set)');
+    if (imgs) failures.push(`${imgs} <img> element(s) in the page`);
+    for (const want of [`簡${P}`, `En${P}`, `1${P}`]) if (!literal.includes(want)) failures.push(`label "${want}" not shown literally`);
+    await p2.close();
+  }
+
   const all = await events();
   const types = all.reduce((m, e) => ({ ...m, [e.type]: (m[e.type] || 0) + 1 }), {});
   console.log('events', JSON.stringify(types));
