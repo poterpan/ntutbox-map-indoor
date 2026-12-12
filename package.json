@@ -48,7 +48,11 @@
     "visual:capture": "node tests/visual/capture.mjs",
     "visual:compare": "node tests/visual/compare.mjs",
     "visual:switch-race": "node tests/visual/switch-race.mjs",
-    "visual:rail": "node tests/visual/rail.mjs"
+    "visual:rail": "node tests/visual/rail.mjs",
+    "embed:build": "node embed/scripts/build.mjs",
+    "embed:verify": "node embed/scripts/verify.mjs",
+    "embed:keygen": "node embed/scripts/keygen.mjs",
+    "visual:embed": "node tests/visual/embed-shots.mjs"
   },
   "peerDependencies": {
     "three": ">=0.180.0 <1.0.0"

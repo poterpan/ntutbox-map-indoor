@@ -32,6 +32,13 @@ const opts = {
   campusRadiusM: 250,      // campus white model: campus "A" plus indoor buildings within this radius
   getInsets: null,         // () => { top, right, bottom, left } px covered by host UI over the canvas
   models: null,            // campusModelSource(): 3D building models replacing the white model where available
+  chrome: true,            // false: no floor rail or compass (a host that has its own floor and heading controls)
+  showSelection: false,    // true: the selected room gets the layer's outline + tint (hosts without a room card on the map)
+  colors: null,            // stage / campus white-model colours, merged over COLORS (a dark theme)
+  palette: null,           // indoor palette, passed to the layer (IndoorPalette)
+  badgeText: null,         // layer hooks, passed through (docs/LAYER.md): floor badge text,
+  spaceLabel: null,        //   room / facility labels,
+  entranceLabel: undefined, //  the entrance marker text (null hides it)
   ...options,
 };
 const BUILDINGS = opts.buildings;
@@ -58,6 +65,7 @@ const COLORS = {
   campusSide: 0xd9dee6,
   selected: 0x9fc7f5,
   selectedSide: 0x70a6df,
+  ...(opts.colors || {}),
 };
 
 // The engine draws into its own element filling the host container, so it never changes the host's
@@ -143,6 +151,10 @@ const layer = createIndoorLayer({
   shadows: { cast: true, receive: true },
   lonlatOrigin: () => LONLAT_REF,
   onError: e => emit('onError', e),
+  palette: opts.palette,
+  badgeText: opts.badgeText,
+  spaceLabel: opts.spaceLabel,
+  ...(opts.entranceLabel !== undefined ? { entranceLabel: opts.entranceLabel } : {}),
 });
 const campusGroup = new THREE.Group();
 scene.add(layer.object, campusGroup);
@@ -209,7 +221,9 @@ function setOccupancy(value) {
   if (!started || !layer.isLoaded(buildingId)) return;
   if (rebuilt) {
     const view = currentView, floor = focusFloor;
-    if (view === 'floor3d' && hasFloor(floor)) showFloor(floor, { animate: false });
+    // Single floor: the selection and the user's pan / zoom / rotation stay. The floor's height in the layout can
+    // move (it depends on which floors have rooms), so the camera follows the canonical framing's shift.
+    if (view === 'floor3d' && hasFloor(floor)) relayoutFloorKeepingCamera(floor);
     else if (view === 'stacked') showOverview({ animate: false });
     else emit('onViewChange', viewInfo());
   } else {
@@ -430,6 +444,21 @@ function showFloor(floorId, { animate = true } = {}) {
   aimSun(box.getCenter(new THREE.Vector3()), focusY);
   updateChrome();
   goToPose(computeFit(box, 'floor3d'), animate, { locked: animate });
+}
+
+function relayoutFloorKeepingCamera(floorId) {
+  const before = fittedPose?.target.clone() ?? null;
+  const cur = { target: viewState.target.clone(), heading: viewState.heading, tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: viewState.zoom, userAdjusted: viewState.userAdjusted };
+  present('floor', floorId, false);
+  const box = layer.floorBox(buildingId, floorId);
+  aimSun(box.getCenter(new THREE.Vector3()), focusY);
+  updateChrome();
+  const fit = computeFit(box, 'floor3d');
+  goToPose(fit, false); // new canonical pose (fittedPose)
+  if (!before) return;
+  viewState.target.copy(cur.target).add(fit.target.clone().sub(before));
+  Object.assign(viewState, { heading: cur.heading, tilt: cur.tilt, orthoHeight: cur.orthoHeight, zoom: cur.zoom, userAdjusted: cur.userAdjusted });
+  updateCamera();
 }
 
 // Hovering (or pressing, on touch) a floor in the overview keeps it solid and fades the others.
@@ -1078,8 +1107,26 @@ function canonicalHeading() {
 }
 
 // Compass: appears once the single floor is rotated; tap turns it back to the canonical heading.
-function resetHeading() {
-  goToPose({ target: viewState.target.clone(), heading: canonicalHeading(), tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: viewState.zoom, distance: viewState.distance }, true);
+function resetHeading(animate = true) {
+  goToPose({ target: viewState.target.clone(), heading: canonicalHeading(), tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: viewState.zoom, distance: viewState.distance }, animate);
+}
+
+// Turned away from the canonical heading (entrance down on a floor, north up on the campus) by more than ~2°.
+// Only views that rotate; flights keep the last value so a fly-in does not flicker it.
+const ROTATED_RAD = .035;
+let rotatedState = false;
+function isRotated() {
+  if (currentView !== 'floor3d' && currentView !== 'campus') return false;
+  if (isFlying()) return rotatedState;
+  const d = viewState.heading - canonicalHeading();
+  return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > ROTATED_RAD;
+}
+// onViewChange also fires when the rotated state flips (hosts show their own compass only when rotated).
+function updateRotated() {
+  const r = isRotated();
+  if (r === rotatedState) return;
+  rotatedState = r;
+  emit('onViewChange', viewInfo());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1103,16 +1150,17 @@ function refreshInsets({ animate = true } = {}) {
 const REVEAL_MARGIN_PX = 24;
 // Pan (no zoom or rotation) so the selected room's centre sits in the middle of the visible area.
 // Returns false when there is nothing to reveal, true when it is visible (already, or after the pan).
-function revealSelectedRoom(animate) {
+// `center`: pan even when the room is already visible.
+function revealSelectedRoom(animate, center = false) {
   const box = layer.roomBox(selectedRoom.key);
   if (!box) return false;
   const c = box.getCenter(new THREE.Vector3());
-  const r = renderer.domElement.getBoundingClientRect(), inset = cachedInsets;
+  const r = renderer.domElement.getBoundingClientRect(), inset = cachedInsets || safeInsets();
   const p = c.clone().project(camera);
   const sx = r.left + (p.x + 1) / 2 * r.width, sy = r.top + (1 - p.y) / 2 * r.height;
   const left = r.left + inset.left, right = r.right - inset.right, top = r.top + inset.top, bottom = r.bottom - inset.bottom;
   const m = REVEAL_MARGIN_PX;
-  if (sx >= left + m && sx <= right - m && sy >= top + m && sy <= bottom - m) return true;
+  if (!center && sx >= left + m && sx <= right - m && sy >= top + m && sy <= bottom - m) return true;
   const from = groundPoint(sx, sy, c.y), to = groundPoint((left + right) / 2, (top + bottom) / 2, c.y);
   if (!from || !to) return false;
   const target = viewState.target.clone();
@@ -1137,6 +1185,7 @@ function viewInfo() {
     buildingName: B()?.name,
     buildingShort: B()?.short,
     floor: currentView === 'floor3d' ? focusFloor : null,
+    rotated: rotatedState,
     // Per-floor timetable stats, bottom to top: { id, total, available, free }.
     floors: floorStats(),
   };
@@ -1144,9 +1193,9 @@ function viewInfo() {
 
 function renderFloorRail() {
   const rail = railEl;
-  rail.innerHTML = '';
+  rail.replaceChildren();
   // The overview already lists every floor (badges), so the rail only appears on a single floor.
-  const hidden = currentView !== 'floor3d';
+  const hidden = !opts.chrome || currentView !== 'floor3d';
   rail.style.display = hidden ? 'none' : 'flex';
   if (hidden) return;
   const all = document.createElement('button');
@@ -1195,9 +1244,9 @@ function updateCompass() {
   const delta = Math.atan2(Math.sin(viewState.heading - canonicalHeading()), Math.cos(viewState.heading - canonicalHeading()));
   // The default view is entrance-up, not north-up, so the compass stays visible on a single floor.
   // The needle points north; tapping it turns back to the entrance view (only meaningful once rotated).
-  const show = (currentView === 'floor3d' || currentView === 'campus') && !isFlying();
+  const show = opts.chrome && (currentView === 'floor3d' || currentView === 'campus') && !isFlying();
   el.classList.toggle('hidden', !show);
-  el.classList.toggle('rotated', Math.abs(delta) > .035);
+  el.classList.toggle('rotated', Math.abs(delta) > ROTATED_RAD);
   if (show) {
     // The needle orbits to point north; the letter counter-rotates so it always reads "N".
     const deg = (-viewState.heading) * 180 / Math.PI;
@@ -1214,6 +1263,7 @@ function showRoomSheet(key) {
   const info = layer.room(key);
   if (!info) return;
   selectedRoom = info;
+  if (opts.showSelection) layer.setSelected(key);
   emit('onRoomSelect', selectedRoom);
 }
 function isSheetOpen() {
@@ -1222,6 +1272,7 @@ function isSheetOpen() {
 function hideRoomSheet() {
   if (!selectedRoom) return;
   selectedRoom = null;
+  if (opts.showSelection) layer.setSelected(null);
   emit('onRoomSelect', null);
 }
 
@@ -1626,6 +1677,7 @@ function animate(now = performance.now()) {
   updateOverviewReadiness();
   if (currentView === 'campus') updateCampusCard();
   updateCompass();
+  updateRotated();
   overlay.update(camera, labelList());
   renderer.render(scene, camera);
 }
@@ -1763,7 +1815,7 @@ async function setView({ building = buildingId, view, floor = null, animate = tr
   return true;
 }
 
-async function selectRoom(key, { animate = true } = {}) {
+async function selectRoom(key, { animate = true, center = false } = {}) {
   const [b, f] = String(key).split('/');
   if (!BUILDINGS[b]) return false;
   if (b !== buildingId || currentView !== 'floor3d' || focusFloor !== f) {
@@ -1772,6 +1824,11 @@ async function selectRoom(key, { animate = true } = {}) {
   }
   if (!layer.room(key)) return false;
   showRoomSheet(key);
+  if (center) {
+    // After the flight to the floor lands (input is locked until then), pan the room to the middle.
+    await new Promise(done => { const tick = () => (destroyed || !isFlying() ? done() : requestAnimationFrame(tick)); tick(); });
+    if (!destroyed && selectedRoom?.key === key && currentView === 'floor3d') revealSelectedRoom(animate, true);
+  }
   return true;
 }
 return {
@@ -1784,6 +1841,7 @@ return {
   /**
    * Show one room: switches building / floor as needed, then selects it (onRoomSelect fires).
    * key = "buildingId/floorId/classNumber". Resolves false if the room has no polygon or the call was refused.
+   * center: true also pans the room to the middle of the visible area once the flight has landed.
    */
   selectRoom,
   /**
@@ -1796,6 +1854,8 @@ return {
   enterBuilding: id => enterBuildingFromCampus(id),
   /** Back to the canonical framing of the current view. */
   resetView: () => fitCurrent(true),
+  /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
+  resetHeading: ({ animate = true } = {}) => { if (!destroyed && started && !isFlying()) resetHeading(animate); },
   /**
    * Call when host UI over the map changes size (a bottom sheet expanding, a panel opening): re-reads
    * getInsets and keeps the selected room visible, or reframes the view if the user has not moved it.

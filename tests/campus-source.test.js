@@ -125,3 +125,13 @@ test('mergeBuildings: one building with the union of floors and every member\'s 
   // other buildings pass through
   assert.equal((await src.floor('X', '1F')).features[0].properties.buildingId, 'X');
 });
+
+test('convertBuildings: shortEn passes through when the data has it, absent otherwise', () => {
+  const doc = { frame: {}, buildings: [
+    { id: 'A3T', name: '第三教學大樓', short: '三教', shortEn: 'Academic 3', floors: ['1F'], outline: [] },
+    { id: 'CB', name: '綜合科館', short: '綜科', floors: ['1F'], outline: [] },
+  ] };
+  const { buildings } = convertBuildings(doc);
+  assert.equal(buildings.A3T.shortEn, 'Academic 3');
+  assert.ok(!('shortEn' in buildings.CB));
+});

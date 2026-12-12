@@ -1,0 +1,194 @@
+# 地圖嵌入頁 ↔ 北科盒子 App 契約 v1
+
+北科盒子 App 用 WKWebView 顯示這個頁面。頁面只畫地圖；外殼、時間選擇、面板、樓層切換都是原生的。
+這份是契約正本，以 2026-12-11 的開工草案為底，補上實作細節：bundle_version 規則、簽章格式、事件時序、錯誤碼。
+改介面要兩端一起改；不相容的改動要升 `bridge_major`，並在同一網域的 `/v2/` 另開一條發布路徑。
+
+程式：`embed/src/main.js`（頁面入口）、`embed/src/bridge.js`（Bridge，DOM-free，有單元測試）、
+`embed/scripts/`（建置、簽章、驗證、上傳）。嵌入頁直接 import 本 repo 的 `src/`，不經 npm，**不進 npm 套件**。
+
+## 1. 發布（CDN）
+
+基底 `https://map-embed.ntutbox.com/v1/`（專屬 R2 bucket `ntutbox-map-embed` 的自訂網域；物件鍵 `v1/…`）。
+嵌入頁不放在共用的 cdn.ntutbox.com bucket：R2 權杖只能限到 bucket、不能限到前綴，共用時其他服務任何一把權杖外洩都能改寫
+App 執行的頁面（簽章仍會擋下，但不該讓那條路存在）：
+
+```
+current.json                          唯一會變的物件（Cache-Control: public, max-age=300），最後才寫
+manifest.<sha256 前 12 碼>.json        不可變（max-age=31536000, immutable）
+bundles/<bundle_version>/<path>       不可變；index.html、assets/…
+```
+
+`current.json`：
+
+```json
+{"schema_version":1,"manifest":"manifest.67bf2da893ac.json","manifest_sha256":"<64 hex>",
+ "signature":"<base64>","key_id":"<16 hex>"}
+```
+
+`manifest.<hash>.json`（`files` 依 path 排序）：
+
+```json
+{"schema_version":1,"bundle_version":"1.20261211.50309","engine_version":"0.13.0","bridge_major":1,
+ "entry":"index.html","published_at":"2026-12-11T05:03:20.120Z",
+ "files":[{"path":"assets/index-BPmqIy71.js","sha256":"<64 hex>","bytes":651818}, …]}
+```
+
+- **bundle_version** ＝ `<bridge_major>.<UTC 日期 YYYYMMDD>.<UTC 時分秒 HHMMSS 當整數>`，取自建置那個 commit 的
+  commit 時間（`git log -1 --format=%cI`）。例：2026-12-11 05:03:09Z → `1.20261211.50309`（時分秒去掉前導零，semver 不允許）。
+  - 單調遞增：main 上每個新 commit 的時間都比前一個晚，版本就比較大。比較時三段都當整數比（semver 的 x.y.z 比較）。
+  - 跟引擎版本的對應：manifest 的 `engine_version` 是建置時 `package.json` 的版本；要知道確切程式碼就看那個時間的 main。
+  - 同一個 commit 重建，版本相同；上傳時已存在的檔案內容不同會直接失敗（見 §1 上傳）。
+  - 本地可用 `EMBED_BUNDLE_VERSION=x.y.z` 覆寫（只給測試用）。
+- **路徑規則**（App 與 `verify.mjs` 都檢查）：相對路徑、`/` 分隔、不得有 `..`、`.`、空段、開頭 `/`、反斜線、`%`、控制字元，
+  且等於自己正規化後的結果。manifest 之外的檔案不得出現在 bundle 目錄。
+- **簽章**：Ed25519，簽 manifest 檔的**原始位元組**（就是 CDN 上那個檔，不重新序列化），`signature` 是 64 位元組簽章的標準 base64。
+  - `key_id` ＝ 原始 32 位元組公鑰的 SHA-256 前 8 位元組，hex（16 字元）。App 內建「key_id → 公鑰」清單，輪替時先在 App 加新公鑰。
+  - CryptoKit：`Curve25519.Signing.PublicKey(rawRepresentation: base64 解出的 32 位元組).isValidSignature(sig, for: manifestBytes)`。
+  - 私鑰（PKCS#8 PEM）只在 GitHub Environment `cdn-embed` 的 secret；`embed/scripts/keygen.mjs` 產生，見 `docs/RELEASING.md`。
+  - 建置與簽章分開：`build.mjs`（Vite、Rollup、plugin 在這裡跑）永遠產出未簽章版本，環境裡有私鑰就直接失敗；
+    `sign.mjs` 只用 node:crypto／node:fs 對完成的 dist 簽章。CI 裡私鑰只出現在簽章那一步的 env，安裝用 `npm ci --ignore-scripts`。
+- **未簽章版本**：沒有私鑰時（本地、App 內建版）`signature` 與 `key_id` 是 `null`，`dist/` 多一個 `UNSIGNED` 檔。
+  App 對內建版不驗簽章（它在 App 簽章範圍內）；CDN 上的版本一律要驗，`null` 就是不合格。上傳腳本拒絕上傳未簽章的 dist。
+- **上傳順序**：bundle 檔案 → manifest → `current.json`。已存在的不可變物件：內容相同（物件 metadata `sha256`）就略過，不同就中止。
+  舊版本不刪（App 可能正在下載）。上傳前先讀線上的 `current.json`：線上版本比這次新就拒絕（在舊 commit 上 Re-run 不會把 pointer 指回舊版）。
+- **已知限制**：`current.json` 本身沒有簽章，也沒有有效期限。能改 CDN 的人可以讓 App 停在某個舊的、但簽章合法的版本
+  （凍結），簽章擋不下來。降版由 App 端擋：本機記錄接受過的最高版本（highestAccepted），比它舊的 CDN 版本一律不換。
+  要擋凍結，得對 pointer 簽章並加 `expires`，App 過期就不信；目前先不做。
+
+## 2. App 端選版與更新
+
+- App bundle 內建一份完整嵌入頁（`embed/dist/` 整包，同上結構）當保底。
+- 背景檢查（App 回前景或開地圖時，最多每 6 小時一次，ETag）：current.json → 驗 manifest sha256 與簽章 → `schema_version==1` 且
+  `bridge_major` 是 App 支援的 → 下載所有檔案到暫存、逐檔驗 sha256 與大小、檢查路徑規則 → 原子搬到
+  `Application Support/MapEmbed/<bundle_version>/` → 更新指標；保留前一版，更舊的刪掉。
+- 開地圖時用：已下載且未被標壞、bridge 相容、版本高於內建的那份；否則內建版。開地圖不等網路。
+- 退回：載入後 8 秒內沒收到 `ready`，或收到 `error{fatal:true}` → 該 `bundle_version` 標壞（持久化）、改用上一份或內建版重載、
+  送一個統計訊號。`ready` 只代表頁面載入並畫出第一幀，**不等資料**，所以慢網路不會被當成版本壞掉。
+  **只有 `fatal:true` 代表頁面本身壞了**；資料抓不到、WebGL 不可用都是 `fatal:false`（§4 錯誤碼）。
+
+## 3. 載入與隔離
+
+- 自訂 scheme `ntutbox-map`（WKURLSchemeHandler），頁面與資料都在 `ntutbox-map://app` 這一個 origin（不需要 CORS）：
+  - `ntutbox-map://app/bundle/<path>` → 選定版本的檔案；入口頁是 `ntutbox-map://app/bundle/<entry>`（`index.html`，資源用相對路徑
+    `./assets/…`）。拒絕 `..`、絕對路徑、manifest 沒列出的檔。
+  - `ntutbox-map://app/data/campus/v1/<path>` → App 原生代抓 `https://cdn.ntutbox.com/campus/v1/<path>`（App 的 UA、ETag、本地快取，離線讀快取）。
+  - 2026-12-11 修正：開工草案原本是 `ntutbox-map://bundle/` 與 `ntutbox-map://data/` 兩個 host，在 WebKit 是兩個 origin。
+- 頁面判斷 `location.protocol === 'ntutbox-map:'` 時，資料基底固定是 `ntutbox-map://app/data/campus/v1`（`embed/src/main.js` 的 `DATA_BASE`），
+  用 `campusCdnSource` 讀：每次開頁讀 `current.json` → 它指的 `manifest.<hash>.json` → `buildings.<hash>.json` → 用到的那棟各層
+  `indoor/<棟>/<層>.<hash>.json`（格式 `docs/DATA-FORMAT.md`）。只有 `current.json` 會變，帶雜湊的檔可以永久快取。
+  fetch 用預設設定（不帶 credentials）。
+- WebView 只允許 `ntutbox-map://` 導覽；其他一律取消。http(s) 子資源一律擋（content rule list）。頁面本身不載任何 http(s) 資源、不載 GLB（建置時把 three 的 GLTFLoader 換成空殼，bundle 裡沒有它）。
+
+## 4. Bridge v1
+
+### App → 頁面
+
+`window.ntutboxMap.<method>(args)`，以 `callAsyncJavaScript` 呼叫。每個方法回傳 Promise：
+
+- 成功 `{ok: true}`；做不到 `{ok: false, code}`（不丟例外，code 見下表）。
+- **參數不合法才 reject**（`BridgeArgumentError`，`code: "invalid-argument"`，訊息說明哪個欄位）；那是 App 的 bug。
+- 呼叫依序排隊執行（一次一個）。引擎飛行動畫中拒絕的指令會自動重試，最多約 2.5 秒，仍不行回 `busy`。
+- 頁面還沒建好地圖（資料抓不到）時，導覽類方法會先重試載入；仍失敗回 `not-loaded`，並送一個 `error`。
+
+| 方法 | 參數 | 行為 | `ok:false` 的 code |
+|---|---|---|---|
+| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}}` | 可重複呼叫，只改有給的欄位。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式或語系改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
+| `showCampus` | `{animated?=true}` | 校園層 | `not-loaded` `busy` |
+| `showBuilding` | `{building, floor?: string\|null, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
+| `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
+| `resetHeading` | `{animated?=true}` | 使用者旋轉過（`view.rotated` 為 true）時轉回標準方向：單層正門朝下、校園北朝上，位置與縮放不變。落地後送 `view{rotated:false}`；沒旋轉時什麼都不做 | `not-loaded` |
+| `setOccupancy` | `{rooms: {[room]: "free"\|"soon"\|"busy"\|"unknown"} \| null}` | 只重新上色（房間集合改變時重建該棟幾何，視圖不動）；`null` 清除。地圖重建（configure）後會沿用 | — |
+| `setSelection` | `{room: string\|null}` | 只在目前顯示的那一層上標示選取，不移動地圖；`null` 清除。要移動用 `focusRoom` | `not-visible`（該間不在目前顯示的層） `unknown-room` `not-loaded` |
+| `dispose` | — | 停止繪圖、移除監聽、釋放 WebGL context。之後所有方法回 `{ok:false, code:"disposed"}` | — |
+
+`room` 鍵：`棟/層/門牌`（`A3T/5F/501`）；排課系統有、GIS 找不到位置的教室用 `棟/層/?代碼`，可以放進 `setOccupancy`
+（計入該層統計），但 `focusRoom` 會回 `unknown-room`。
+
+可選：App 可在 document start 注入 `window.__NTUTBOX_MAP_CONFIG__ = {colorScheme, locale, insets}`（同 `configure` 的參數），
+頁面第一次建地圖就用它，省掉一次重建。沒注入時用 WebView 自己的 `prefers-color-scheme` 與 `navigator.language`
+（`zh-Hant`／`zh-TW`／`zh-HK` → `zh-Hant`，`zh-Hans`／`zh-CN`／`zh-SG` → `zh-Hans`，其他 → `en`）。
+頁面不等 `configure` 就開始建地圖，所以 App 不必先呼叫 `configure` 才會收到 `ready`。`configure` 在地圖還在建時就呼叫，
+會直接套用在建出來的地圖上（不重建）；所以 App 收到 `ready` 立刻 `configure`，通常也不會多一次重建。
+
+### 頁面 → App
+
+`webkit.messageHandlers.ntutboxMap.postMessage({type, …})`
+
+| type | 欄位 | 時機 |
+|---|---|---|
+| `ready` | `bundleVersion, engineVersion, bridgeMajor` | 頁面載入、畫出第一幀後一次，不等資料（見下） |
+| `view` | `level:"campus"\|"building"\|"floor"`，`building`（非校園時），`floor`（單層時），`rotated: bool` | 層級、大樓、樓層或旋轉狀態改變，不論是使用者手勢（縮放進出、點樓層、點空白退回、雙指旋轉）還是指令造成；相同內容不重送。第一個 `view` 也代表資料已到齊、地圖畫好 |
+| `select` | `room: string\|null, building: string\|null` | 使用者造成的選取改變。使用者點到教室（`{room, building}`）；選取消失（`{room:null, building:null}`：點掉，或因換層、回整棟、回校園而清掉，不論是手勢還是指令造成）；校園層被標示的大樓改變（`{room:null, building}`：點一下、放大到「準備進入」、從大樓退回校園時落在原本那棟） |
+| `error` | `code, message, fatal` | 見錯誤碼表 |
+
+- **指令直接造成的選取不回送 `select`**（`focusRoom`、`setSelection` 的選取與清除、重建後恢復選取）：App 自己發的指令，它已經知道。
+  但導覽指令（`showBuilding`、`showCampus`）順帶清掉選取時會送 `{room:null}`，App 的教室卡片要跟著收。
+  `setOccupancy` 後選取仍在也不重送。
+- `rotated`：單層偏離「正門朝下」、或校園偏離「北朝上」超過約 2°。整棟圖不能旋轉，永遠 false。飛行中維持原值，
+  不會在換層時閃一下。App 照 Apple 地圖的做法，只在 `rotated` 為 true 時顯示指北針按鈕，按了呼叫 `resetHeading`。
+- 校園層：第一次點大樓只標示（送 `select{building}`），再點同一棟才飛進去（送 `view{level:"building"}`）。
+
+**啟動時序**
+
+1. 頁面腳本載入、Bridge 裝好（`window.ntutboxMap`）、畫出第一幀（雙 `requestAnimationFrame`）→ 送 `ready`。同時開始讀資料、建地圖。
+2. 地圖畫好 → 送第一個 `view`（預設 `{level:"campus"}`）。**App 的載入畫面收到第一個 `view` 再撤**。`ready` 之前不送 `view`。
+3. `ready` 之後馬上呼叫的方法會排隊，等第一次建地圖結束才執行。
+4. 建地圖失敗時（都在 `ready` 之後）：
+   - 資料抓不到（離線又沒快取）→ `error{code:"data-unavailable", fatal:false}`。之後任何導覽方法或系統恢復連線
+     （`online` 事件）會再試，成功就送 `view`。
+   - WebGL 不可用 → `error{code:"webgl-unavailable", fatal:false}`。App 顯示自己的替代畫面。
+   - 建立引擎時的例外（程式壞了）→ `error{code:"mount-failed", fatal:true}`，App 標壞該版本並退回。
+   - 處理或繪製資料時的例外（資料格式異常，不是版本壞了）→ `error{code:"data-error", fatal:false}`。
+5. `ready` 之前任何未捕捉的例外 → `error{code:"script-error", fatal:true}`；之後的 → `fatal:false`。
+   腳本根本沒載入（檔案壞、語法錯）→ 什麼都不送，8 秒逾時退回。
+
+### 錯誤碼
+
+| code | fatal | 意思 | App 建議處理 |
+|---|---|---|---|
+| `script-error` | `ready` 前 true，之後 false | 未捕捉的例外 | true：標壞該版本並退回 |
+| `mount-failed` | true | 建立引擎時的非預期例外（啟動或 configure 重建時），資料還沒交給引擎 | 標壞該版本並退回 |
+| `data-error` | false | 資料到了之後，整理或繪製時的例外（多半是資料格式異常） | 「地圖資料有問題」，不標壞版本 |
+| `webgl-unavailable` | false | 裝置或 WebView 不能建立 WebGL | 原生替代畫面（清單） |
+| `data-unavailable` | false | campus 資料（current.json／manifest／buildings.json）抓不到 | 「地圖資料暫時載入不了」，可重試 |
+| `building-unavailable` | false | 某棟的樓層資料抓不到（`message` 前綴棟代號）；原本的畫面還在 | 短暫提示 |
+| `floor-missing` | false | 某層檔案不存在（`message`：`棟/層: HTTP 狀態`） | 不用處理（記錄） |
+| `engine-error` | false | 引擎回報的其他錯誤 | 記錄 |
+
+## 5. 畫面原則
+
+- 頁面**只畫地圖**：沒有任何自己的 HTML UI（按鈕、圖例、HUD、說明文字、載入動畫）。引擎的樓層列與指北針關掉
+  （`createIndoorMap({chrome:false})`），樓層切換由原生呼叫 `showBuilding`。
+- 地圖上的文字只留做決定用的：房號（不翻譯）、整棟圖的樓層徽章、1F 的正門標記、校園層的大樓簡稱。
+  「xF–yF 沒有教室」跳層標記不畫。
+
+  | | zh-Hant | zh-Hans | en |
+  |---|---|---|---|
+  | 樓層徽章（有 occupancy） | `3F · 5/12 沒排課` | `3F · 5/12 没排课` | `3F · 5/12 free` |
+  | 樓層徽章（沒有 occupancy） | `3F` | `3F` | `3F` |
+  | 正門 | 正門 | 正门 | Entrance |
+  | 大樓 | 資料的 `short`（三教） | `short` 逐字轉簡體（`embed/src/strings.js`，缺字保留繁體） | 資料的 `shortEn`；該棟沒有時退回 `short` |
+
+- 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
+  無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
+  `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層、同一類、中心相距 8 m 內（連鎖）的設施合併成一個圖示，放在群組中心，群組裡有一處無障礙就帶記號
+  （男女廁並排、成對的電梯只剩一個）；同名的飲水點或店家（一間餐廳被切成多塊）不論距離都算一組。門檻是 `MERGE_DISTANCE_M`。
+  手機預設的單層取景（每公尺 3.5–9 px，CB 最低）就看得到圖示，不必先放大：每公尺 2.5–3.2 px 之間淡入（`FADE_IN`），
+  比預設再縮小才消失。密度靠鄰近合併與讓位給房號控制（重疊時房號優先，設施之間 廁所＞電梯＞樓梯＞店家＞飲水）。
+  校園層與整棟圖不顯示。
+- 狀態配色與排課站 `/rooms/` 一致：free 綠、soon 黃、busy 灰、unknown 淡灰。深色模式是另一組同語意的色
+  （`embed/src/theme.js`、`embed/src/embed.css`），深色時頁面底色是 `#121316`，載入前也不會閃白。
+- 不載 3D 模型（GLB）。
+
+## 6. 本地開發與驗證
+
+```bash
+npm run snapshot:campus                 # 一次：campus 資料快照到 .cache/（用一般應用程式 UA）
+CAMPUS_DATA=cache npm run dev           # 開發台 http://localhost:3000/dev/embed.html：按鈕模擬 App 呼叫每個方法，列出事件
+npm run visual:embed                    # Playwright：iPhone 尺寸截圖到 /tmp/embed-shots，並端到端檢查方法與事件
+npm run embed:build                     # 產出 embed/dist/（沒有 MAP_EMBED_SIGNING_KEY 時是未簽章版本）
+npm run embed:verify                    # 照 App 的檢查驗 embed/dist；MAP_EMBED_PUBLIC_KEY 有給就驗簽章
+```
+
+在桌面瀏覽器裡（不是 `ntutbox-map:`）頁面讀 `/campus-data`（Vite proxy），或 `?data=<base>`；事件 post 給外框頁面。

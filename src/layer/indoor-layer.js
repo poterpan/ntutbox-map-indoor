@@ -52,6 +52,7 @@ export function createIndoorLayer(options = {}) {
     slabFootprintFloors: null,
     badgeAnchor: 'middle',
     hoverStyle: null,
+    entranceLabel: '正門',
     ...options,
   };
   const GROUPING = typeof opts.stackFloors === 'function' ? opts.stackFloors : null;
@@ -305,7 +306,7 @@ export function createIndoorLayer(options = {}) {
   function addEntranceMarker(rec) {
     const ground = rec.floors.get('1F');
     const fm = rec.footprintM;
-    if (!ground || !fm.length) return;
+    if (!ground || !fm.length || !opts.entranceLabel) return;
     const b = (BUILDINGS[rec.id]?.entranceBearing || 0) * Math.PI / 180;
     const v = [Math.sin(b), -Math.cos(b)]; // ground [x, z] towards the entrance
     const xs = fm.map(p => p[0]), zs = fm.map(p => p[1]);
@@ -313,7 +314,7 @@ export function createIndoorLayer(options = {}) {
     const reach = Math.max(...fm.map(p => (p[0] - c[0]) * v[0] + (p[1] - c[1]) * v[1]));
     ground.labels.push({
       local: new THREE.Vector3(c[0] + v[0] * (reach + 2), .5, c[1] + v[1] * (reach + 2)),
-      text: '正門', kind: 'entrance', role: 'room', floor: '1F',
+      text: String(opts.entranceLabel), kind: 'entrance', role: 'room', floor: '1F',
     });
   }
 

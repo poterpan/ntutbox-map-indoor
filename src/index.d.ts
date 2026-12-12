@@ -14,6 +14,8 @@ export function floorRank(id: string): number;
 export interface BuildingConfig {
   name: string;
   short?: string;
+  /** English short name (campus data `shortEn`, when the building has one). The engine itself draws `short`. */
+  shortEn?: string;
   /** Compass side of the main entrance (0 = north, 90 = east). Views are oriented from it. */
   entranceBearing?: number;
   entranceConfirmed?: boolean;
@@ -113,6 +115,8 @@ export interface ViewInfo {
   buildingName?: string;
   buildingShort?: string;
   floor: string | null;
+  /** Floor or campus turned away from its canonical heading (entrance down / north up). onViewChange fires when it flips. */
+  rotated: boolean;
   /** Bottom to top. */
   floors: FloorStats[];
 }
@@ -159,6 +163,19 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   insets?: Insets;
   /** 3D building models replacing the white model where available. */
   models?: ModelSource | null;
+  /** false: no floor rail or compass, for a host with its own floor and heading controls. Default true. */
+  chrome?: boolean;
+  /** Draw the selected room (the layer's outline + tint). Default false: the course site shows a card instead. */
+  showSelection?: boolean;
+  /** Stage and campus white-model colours (hex), merged over the defaults: a dark theme. */
+  colors?: Partial<{ bg: number; ground: number; campus: number; campusSide: number; selected: number; selectedSide: number }> | null;
+  /** Indoor palette, passed to the layer. */
+  palette?: Partial<IndoorPalette> | null;
+  /** Layer hooks, passed through (docs/LAYER.md). */
+  badgeText?: ((floor: FloorStats & { floors?: string[] }) => string | null) | null;
+  spaceLabel?: ((space: SpaceInfo) => SpaceLabelSpec | null) | null;
+  /** Text of the entrance marker on 1F; null hides it. Default '正門'. */
+  entranceLabel?: string | null;
 
   onViewChange?: (info: ViewInfo) => void;
   onRoomSelect?: (room: RoomInfo<O> | null) => void;
@@ -176,10 +193,12 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   /** Resolves false when refused (destroyed, not started, or a flight in progress). */
   setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean }): Promise<boolean>;
   /** key = "buildingId/floorId/classNumber". Resolves false if the room has no polygon or the call was refused. */
-  selectRoom(key: string, options?: { animate?: boolean }): Promise<boolean>;
+  selectRoom(key: string, options?: { animate?: boolean; /** Also pan the room to the middle of the visible area once landed. */ center?: boolean }): Promise<boolean>;
   setOccupancy(occupancy: Occupancy<O> | null): void;
   enterBuilding(id: string): Promise<void>;
   resetView(): void;
+  /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
+  resetHeading(options?: { animate?: boolean }): void;
   /** Host UI over the map changed size: re-read getInsets, keep the selected room visible. */
   refreshInsets(options?: { animate?: boolean }): void;
   clearSelection(): void;
@@ -254,6 +273,8 @@ export interface SpaceLabelSpec {
   kind?: string;
   /** Fade in between these screen densities [from, to] (px per metre), e.g. to hide long names on small rooms until zoomed in. */
   fadeIn?: [number, number];
+  /** Where to put the label, in source coordinates (same frame as the geometry). Default: the space's centroid. */
+  at?: [number, number];
 }
 
 export type PresentationMode = 'inplace' | 'stack' | 'floor';
@@ -421,6 +442,8 @@ export interface IndoorLayerOptions<O extends HasStatus = OccupancyRecord> {
    *  fade: other floors' fill; outline: accent outline on the hovered floor (default true); lift: rise as a
    *  fraction of stackGap; the hovered floor's badge kind gets ' hover'. */
   hoverStyle?: { fade?: number; outline?: boolean; lift?: number } | null;
+  /** Text of the entrance marker on 1F; null hides it. Default '正門'. */
+  entranceLabel?: string | null;
 }
 
 export interface IndoorLayer<O extends HasStatus = OccupancyRecord> {

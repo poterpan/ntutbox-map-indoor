@@ -1,0 +1,424 @@
+// Bridge v1 between the 北科盒子 app and the embedded map (embed/BRIDGE.md). DOM-free: the page entry
+// (main.js) passes the engine factory, the data source and the message sink, so tests drive it with fakes.
+//
+//   app → page: window.ntutboxMap.<method>(args), every method returns a Promise of { ok, code? };
+//               invalid arguments reject (BridgeArgumentError, code 'invalid-argument').
+//   page → app: post({ type: 'ready' | 'view' | 'select' | 'error', … })
+
+export const BRIDGE_MAJOR = 1;
+
+const LEVEL = { campus: 'campus', overview: 'building', floor: 'floor' };
+const STATUSES = new Set(['free', 'soon', 'busy', 'unknown']);
+const SCHEMES = ['light', 'dark'];
+const LOCALES = ['zh-Hant', 'zh-Hans', 'en'];
+const INSET_SIDES = ['top', 'right', 'bottom', 'left'];
+// "building/floor/number"; occupancy-only rooms the GIS cannot place use "building/floor/?code".
+const ROOM_KEY = /^[^/\s]+\/[^/\s]+\/[^/\s]+$/;
+
+export class BridgeArgumentError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'BridgeArgumentError';
+    this.code = 'invalid-argument';
+  }
+}
+
+const fail = message => { throw new BridgeArgumentError(message); };
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const bool = (v, name, fallback) => (v === undefined ? fallback : typeof v === 'boolean' ? v : fail(`${name} must be a boolean`));
+
+// 'zh-TW' / 'zh-Hant-TW' → 'zh-Hant', 'zh-CN' / 'zh-Hans' / 'zh-SG' → 'zh-Hans', anything else → 'en'.
+export function localeFromLanguage(lang) {
+  const l = String(lang || '').toLowerCase();
+  if (!l.startsWith('zh')) return 'en';
+  return /hans|-cn\b|-sg\b|-my\b/.test(l) ? 'zh-Hans' : 'zh-Hant';
+}
+
+export function normalizeConfig(args, base) {
+  if (!isObject(args)) fail('configure expects an object');
+  const out = { ...base, insets: { ...base.insets } };
+  if (args.colorScheme !== undefined) {
+    if (!SCHEMES.includes(args.colorScheme)) fail(`colorScheme must be one of ${SCHEMES.join(', ')}`);
+    out.colorScheme = args.colorScheme;
+  }
+  if (args.locale !== undefined) {
+    if (!LOCALES.includes(args.locale)) fail(`locale must be one of ${LOCALES.join(', ')}`);
+    out.locale = args.locale;
+  }
+  if (args.insets !== undefined) {
+    if (!isObject(args.insets)) fail('insets must be an object');
+    for (const side of INSET_SIDES) {
+      const v = args.insets[side];
+      if (v === undefined) continue;
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(`insets.${side} must be a non-negative number`);
+      out.insets[side] = v;
+    }
+  }
+  return out;
+}
+
+// { [room]: status } | null → the engine's occupancy Map (null clears).
+export function normalizeOccupancy(rooms) {
+  if (rooms === null) return null;
+  if (!isObject(rooms)) fail('rooms must be an object or null');
+  const map = new Map();
+  for (const [key, status] of Object.entries(rooms)) {
+    if (!ROOM_KEY.test(key)) fail(`room key "${key}" is not "building/floor/number"`);
+    if (!STATUSES.has(status)) fail(`status of ${key} must be one of free, soon, busy, unknown`);
+    map.set(key, { status });
+  }
+  return map;
+}
+
+export function viewMessage(info) {
+  const level = LEVEL[info.view];
+  const msg = { type: 'view', level };
+  if (level !== 'campus') msg.building = info.building;
+  if (level === 'floor') msg.floor = info.floor;
+  msg.rotated = !!info.rotated;
+  return msg;
+}
+
+// Engine onError payload → error event. Everything the engine reports is about data, never fatal.
+export function engineErrorMessage(e) {
+  if (e.type === 'load-failed') return { type: 'error', code: 'data-unavailable', message: describe(e.error), fatal: false };
+  if (e.type === 'building-load-failed') return { type: 'error', code: 'building-unavailable', message: `${e.building}: ${describe(e.error)}`, fatal: false };
+  if (e.type === 'floor-missing') return { type: 'error', code: 'floor-missing', message: `${e.building}/${e.floor}: ${e.status}`, fatal: false };
+  return { type: 'error', code: 'engine-error', message: e.type, fatal: false };
+}
+
+function describe(err) {
+  return String(err?.message || err || 'unknown error');
+}
+
+const WEBGL = /webgl/i;
+
+/**
+ * @param {object} deps
+ * @param {HTMLElement} deps.container   element the engine draws into
+ * @param {object} deps.source           campus data source ({ load, floor }); load() is memoised by the source
+ * @param {Function} deps.createMap      createIndoorMap
+ * @param {Function} deps.optionsFor     (config, campusData) → engine options for theme and locale (buildings, palette, labels…)
+ * @param {Function} deps.post           page → app message sink
+ * @param {object} deps.versions         { bundleVersion, engineVersion }
+ * @param {object} deps.config           initial { colorScheme, locale, insets }
+ * @param {Function} [deps.frame]        requestAnimationFrame
+ * @param {object} [deps.timing]         { retryMs, retryIntervalMs }: how long a command refused during a flight is retried
+ */
+export function createBridge(deps) {
+  const { container, source, createMap, optionsFor, post, versions } = deps;
+  const frame = deps.frame ?? (cb => requestAnimationFrame(cb));
+  const timing = { retryMs: 2500, retryIntervalMs: 100, ...(deps.timing || {}) };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  let config = normalizeConfig({}, deps.config);
+  let data = null;
+  let map = null;
+  let occupancy = null;
+  let disposed = false;
+  let readySent = false;
+  let quiet = false;          // remounting: the new map replays views the app already knows
+  let lastView = '';
+  let selectedRoom = null;    // last room the app knows is selected
+  let focusedBuilding = null; // last campus building the app knows is selected
+  let expectedSelect;         // a selection a command is about to make: not echoed as a tap
+  let mountedConfig = null;   // the config the current map was built with
+  let startup = Promise.resolve();
+
+  const send = msg => {
+    if (disposed && msg.type !== 'error') return;
+    try { post(msg); } catch (err) { console.error('[ntutboxMap] post failed', err); }
+  };
+
+  function emitView(info) {
+    if (quiet || !readySent) return; // views before ready are summed up by the one sent right after it
+    const msg = viewMessage(info);
+    const sig = JSON.stringify(msg);
+    if (sig === lastView) return;
+    lastView = sig;
+    send(msg);
+  }
+
+  const callbacks = {
+    onViewChange: info => emitView(info),
+    onRoomSelect: room => {
+      const key = room?.key ?? null;
+      if (expectedSelect !== undefined && key === expectedSelect) { expectedSelect = undefined; selectedRoom = key; return; }
+      if (quiet || key === selectedRoom) { selectedRoom = key; return; }
+      selectedRoom = key;
+      send({ type: 'select', room: key, building: room?.buildingId ?? null });
+    },
+    onCampusFocus: focus => {
+      const id = focus?.buildingId ?? null;
+      if (id === focusedBuilding) return;
+      // The engine also clears the focus when a flight leaves the campus; that is not a tap.
+      if (quiet || (!id && map?.getView().view !== 'campus')) { focusedBuilding = id; return; }
+      focusedBuilding = id;
+      send({ type: 'select', room: null, building: id });
+    },
+    onError: e => send(engineErrorMessage(e)),
+  };
+
+  // One command at a time: a configure that rebuilds the map must not interleave with a flight.
+  let chain = Promise.resolve();
+  const serial = fn => {
+    const p = chain.then(fn);
+    chain = p.catch(() => {});
+    return p;
+  };
+
+  const nextFrames = n => new Promise(done => {
+    const step = () => (--n <= 0 ? done() : frame(step));
+    frame(step);
+  });
+
+  function defaultBuilding(buildings) {
+    return buildings.A3T ? 'A3T' : Object.keys(buildings)[0];
+  }
+
+  // Build the engine for the current config. restore = the view (and room) to come back to after a rebuild.
+  // Which step failed decides the error (mountErrorMessage): 'data' fetching, 'options' / 'render' working on the
+  // data (a malformed file, not a broken bundle), 'engine' creating the engine (the bundle itself).
+  let stage = null;
+  async function mount(restore = null) {
+    stage = 'data';
+    data ??= await source.load();
+    mountedConfig = config;
+    stage = 'options';
+    const options = optionsFor(config, data);
+    const building = restore?.building && options.buildings[restore.building] ? restore.building : defaultBuilding(options.buildings);
+    stage = 'engine';
+    const m = createMap(container, {
+      ...options,
+      source,
+      occupancy,
+      initialBuilding: building,
+      initialView: restore?.view ?? 'campus',
+      getInsets: () => config.insets,
+      tapEmptyToExit: true,
+      ...callbacks,
+    });
+    map = m;
+    stage = 'render';
+    await m.ready;
+    if (disposed || map !== m) return;
+    if (restore?.view === 'floor' && restore.floor) await m.setView({ building, view: 'floor', floor: restore.floor, animate: false });
+    if (restore?.room) {
+      expectedSelect = restore.room;
+      if (!(await m.selectRoom(restore.room, { animate: false }))) expectedSelect = undefined;
+    }
+    await nextFrames(2); // the first complete frame is on screen
+  }
+
+  // fatal (the app marks the bundle bad) only for an exception creating the engine; anything about the data is not.
+  function mountErrorMessage(err) {
+    const message = describe(err);
+    if (stage === 'data' || !data) return { type: 'error', code: 'data-unavailable', message, fatal: false };
+    if (WEBGL.test(message)) return { type: 'error', code: 'webgl-unavailable', message, fatal: false };
+    if (stage === 'engine') return { type: 'error', code: 'mount-failed', message, fatal: true };
+    return { type: 'error', code: 'data-error', message, fatal: false };
+  }
+
+  // Not mounted (data was unreachable): try again before running a command.
+  async function ensureMap() {
+    if (map) return true;
+    try {
+      await mount();
+      if (map) emitView(map.getView());
+      return !!map;
+    } catch (err) {
+      map?.destroy?.();
+      map = null;
+      send(mountErrorMessage(err));
+      return false;
+    }
+  }
+
+  // ready does not wait for the campus data: it says the page loaded and painted (two frames), so a slow network
+  // never looks like a broken bundle to the app. The map follows: a view event once it is drawn, or an error
+  // (data / WebGL: not fatal; an engine exception: fatal).
+  function start() {
+    let error = null;
+    startup = mount().catch(err => {
+      map?.destroy?.();
+      map = null;
+      error = mountErrorMessage(err);
+    });
+    const painted = nextFrames(2).then(() => {
+      if (disposed) return;
+      readySent = true;
+      send({ type: 'ready', bundleVersion: versions.bundleVersion, engineVersion: versions.engineVersion, bridgeMajor: BRIDGE_MAJOR });
+    });
+    return Promise.all([startup, painted]).then(() => {
+      if (disposed) return;
+      if (error) send(error);
+      else if (map) emitView(map.getView());
+    });
+  }
+
+  const result = (ok, code) => (ok ? { ok: true } : { ok: false, code });
+
+  // Commands the engine refuses during a flight are retried until it lands.
+  async function retry(fn) {
+    const deadline = Date.now() + timing.retryMs;
+    for (;;) {
+      if (disposed) return 'disposed';
+      const r = await fn();
+      if (r === true) return true;
+      if (typeof r === 'string') return r;
+      if (Date.now() >= deadline) return 'busy';
+      await sleep(timing.retryIntervalMs);
+    }
+  }
+
+  function floorsOf(building) {
+    return data?.buildingIndex.buildings.find(b => b.buildingId === building)?.floorIds ?? null;
+  }
+
+  const guard = fn => args => {
+    if (args != null && !isObject(args)) return Promise.reject(new BridgeArgumentError('arguments must be an object'));
+    if (disposed) return Promise.resolve({ ok: false, code: 'disposed' });
+    return serial(async () => {
+      await startup; // commands sent right after ready wait for the first map
+      if (disposed) return { ok: false, code: 'disposed' };
+      return fn(args ?? {});
+    });
+  };
+
+  const applyConfig = guard(async () => {
+    if (!map) return result(true);
+    if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale) {
+      map.refreshInsets();
+      return result(true);
+    }
+    // Colours and label text are fixed when the engine is built: rebuild it where it was.
+    const v = map.getView();
+    const restore = { building: v.building, view: v.view, floor: v.floor, room: selectedRoom };
+    quiet = true;
+    try {
+      map.destroy();
+      map = null;
+      await mount(restore);
+    } catch (err) {
+      map?.destroy?.();
+      map = null;
+      send(mountErrorMessage(err));
+      return result(false, 'mount-failed');
+    } finally {
+      quiet = false;
+    }
+    if (map) emitView(map.getView());
+    return result(true);
+  });
+
+  const api = {
+    // Applied at once (a map still being built picks it up without a rebuild); the map follows in turn.
+    configure: args => {
+      if (disposed) return Promise.resolve({ ok: false, code: 'disposed' });
+      try {
+        config = normalizeConfig(args ?? {}, config);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      return applyConfig();
+    },
+
+    showCampus: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate }))));
+    }),
+
+    // Back to entrance-down (floor) / north-up (campus). A view event with rotated:false follows once it lands.
+    resetHeading: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      if (!map.getView().rotated) return result(true);
+      map.resetHeading({ animate });
+      return result(true);
+    }),
+
+    showBuilding: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (typeof args.building !== 'string' || !args.building) fail('building must be a string');
+      if (args.floor !== undefined && args.floor !== null && typeof args.floor !== 'string') fail('floor must be a string or null');
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      const floors = floorsOf(args.building);
+      if (!floors) return result(false, 'unknown-building');
+      const floor = args.floor ?? null;
+      if (floor && !floors.includes(floor)) return result(false, 'unknown-floor');
+      return result(...okOrCode(await retry(() => map.setView({ building: args.building, view: floor ? 'floor' : 'overview', floor, animate }))));
+    }),
+
+    focusRoom: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (typeof args.room !== 'string' || !ROOM_KEY.test(args.room)) fail('room must be "building/floor/number"');
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      const [building, floor] = args.room.split('/');
+      const floors = floorsOf(building);
+      if (!floors) return result(false, 'unknown-building');
+      if (!floors.includes(floor)) return result(false, 'unknown-floor');
+      const r = await retry(async () => {
+        expectedSelect = args.room;
+        const ok = await map.selectRoom(args.room, { animate, center: true });
+        if (ok) return true;
+        expectedSelect = undefined;
+        const v = map.getView();
+        // On the right floor and still no polygon: the room is not on the map (an occupancy-only "?code" room).
+        if (v.view === 'floor' && v.building === building && v.floor === floor) return 'unknown-room';
+        return false;
+      });
+      return result(...okOrCode(r));
+    }),
+
+    setOccupancy: guard(async args => {
+      if (!('rooms' in args)) fail('rooms is required (null clears)');
+      occupancy = normalizeOccupancy(args.rooms);
+      map?.setOccupancy(occupancy);
+      return result(true);
+    }),
+
+    setSelection: guard(async args => {
+      if (args.room !== null && (typeof args.room !== 'string' || !ROOM_KEY.test(args.room))) fail('room must be "building/floor/number" or null');
+      if (!map) return result(false, 'not-loaded');
+      if (args.room === null) {
+        if (selectedRoom !== null) expectedSelect = null;
+        map.clearSelection();
+        selectedRoom = null;
+        return result(true);
+      }
+      // Only highlights a room on the floor being shown; focusRoom is the one that moves the map.
+      const [building, floor] = args.room.split('/');
+      const v = map.getView();
+      if (v.view !== 'floor' || v.building !== building || v.floor !== floor) return result(false, 'not-visible');
+      expectedSelect = args.room;
+      const ok = await map.selectRoom(args.room, { animate: false });
+      if (!ok) { expectedSelect = undefined; return result(false, 'unknown-room'); }
+      return result(true);
+    }),
+
+    dispose: () => {
+      if (disposed) return Promise.resolve(result(true));
+      disposed = true;
+      map?.destroy();
+      map = null;
+      deps.onDispose?.();
+      return Promise.resolve(result(true));
+    },
+  };
+
+  return {
+    api,
+    start,
+    retryLoad: () => serial(() => (disposed || map ? undefined : ensureMap())),
+    get readySent() { return readySent; },
+    get hasOccupancy() { return occupancy !== null; },
+    get config() { return config; },
+    get map() { return map; },
+    send,
+  };
+}
+
+function okOrCode(r) {
+  return r === true ? [true] : [false, r === false ? 'busy' : r];
+}

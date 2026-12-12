@@ -59,7 +59,8 @@ async function stableShot(page, path) {
 }
 
 const server = base ? null : await startServer();
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+// PW_CHROMIUM=<path>: another Chromium build when the one this Playwright version expects is not downloaded.
+const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 await mkdir(outDir, { recursive: true });
 let failed = 0;
 try {
