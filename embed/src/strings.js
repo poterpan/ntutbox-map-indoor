@@ -12,11 +12,12 @@ export function stringsFor(locale) {
   return STRINGS[locale] ?? STRINGS['zh-Hant'];
 }
 
-// Floor badge in the building overview. Without a timetable the counts mean nothing, so only the floor.
+// Floor badge in the building overview. Without a timetable the counts mean nothing, so only the floor; a host
+// that lists the counts itself asks for the floor name only (configure floorBadge: 'name').
 // hasOccupancy() is read on every call: the layer asks again after each setOccupancy.
-export function badgeText(locale, hasOccupancy) {
+export function badgeText(locale, hasOccupancy, mode = 'counts') {
   const word = stringsFor(locale).available;
-  return f => (hasOccupancy() && f.total ? `${f.id} · ${f.available}/${f.total} ${word}` : f.id);
+  return f => (mode === 'counts' && hasOccupancy() && f.total ? `${f.id} · ${f.available}/${f.total} ${word}` : f.id);
 }
 
 // Building names on the campus white model come from options.buildings[id].short (三教, 綜科…). English uses the

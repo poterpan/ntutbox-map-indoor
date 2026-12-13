@@ -33,6 +33,7 @@ const opts = {
   getInsets: null,         // () => { top, right, bottom, left } px covered by host UI over the canvas
   models: null,            // campusModelSource(): 3D building models replacing the white model where available
   chrome: true,            // false: no floor rail or compass (a host that has its own floor and heading controls)
+  overviewPan: 'both',     // 'vertical': the floor overview only scrolls up and down (it is a list of floors)
   showSelection: false,    // true: the selected room gets the layer's outline + tint (hosts without a room card on the map)
   colors: null,            // stage / campus white-model colours, merged over COLORS (a dark theme)
   palette: null,           // indoor palette, passed to the layer (IndoorPalette)
@@ -1449,7 +1450,7 @@ function clampOverview() {
   const fs = fittedPose.target.dot(cameraRight), ft = fittedPose.target.dot(cameraUp);
   const sc = (s0 + s1) / 2, tc = (t0 + t1) / 2;
   const s = viewState.target.dot(cameraRight), t = viewState.target.dot(cameraUp);
-  const cs = THREE.MathUtils.clamp(s, Math.min(fs, sc - maxS), Math.max(fs, sc + maxS));
+  const cs = opts.overviewPan === 'vertical' ? fs : THREE.MathUtils.clamp(s, Math.min(fs, sc - maxS), Math.max(fs, sc + maxS));
   const ct = THREE.MathUtils.clamp(t, Math.min(ft, tc - maxT), Math.max(ft, tc + maxT));
   viewState.target.addScaledVector(cameraRight, cs - s).addScaledVector(cameraUp, ct - t);
 }

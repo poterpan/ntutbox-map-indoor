@@ -123,3 +123,8 @@ test('the wrapped source groups each floor; the hook draws only each group lead,
   assert.equal(label(sp('W2', '無障礙廁所')), null);
   assert.deepEqual(label(sp('W1', '男廁')), label(sp('W1', '男廁')), 'stable across rebuilds');
 });
+
+test('floor badges: floor name only when the host lists the counts itself', () => {
+  assert.equal(badgeText('zh-Hant', () => true, 'name')({ id: '4F', total: 12, available: 5 }), '4F');
+  assert.equal(badgeText('zh-Hant', () => true, 'counts')({ id: '4F', total: 12, available: 5 }), '4F · 5/12 沒排課');
+});

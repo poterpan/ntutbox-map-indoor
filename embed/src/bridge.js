@@ -12,6 +12,7 @@ const STATUSES = new Set(['free', 'soon', 'busy', 'unknown']);
 const SCHEMES = ['light', 'dark'];
 const LOCALES = ['zh-Hant', 'zh-Hans', 'en'];
 const INSET_SIDES = ['top', 'right', 'bottom', 'left'];
+const FLOOR_BADGES = ['counts', 'name'];
 // "building/floor/number"; occupancy-only rooms the GIS cannot place use "building/floor/?code".
 const ROOM_KEY = /^[^/\s]+\/[^/\s]+\/[^/\s]+$/;
 
@@ -44,6 +45,10 @@ export function normalizeConfig(args, base) {
   if (args.locale !== undefined) {
     if (!LOCALES.includes(args.locale)) fail(`locale must be one of ${LOCALES.join(', ')}`);
     out.locale = args.locale;
+  }
+  if (args.floorBadge !== undefined) {
+    if (!FLOOR_BADGES.includes(args.floorBadge)) fail(`floorBadge must be one of ${FLOOR_BADGES.join(', ')}`);
+    out.floorBadge = args.floorBadge;
   }
   if (args.insets !== undefined) {
     if (!isObject(args.insets)) fail('insets must be an object');
@@ -287,11 +292,11 @@ export function createBridge(deps) {
 
   const applyConfig = guard(async () => {
     if (!map) return result(true);
-    if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale) {
+    if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale && mountedConfig.floorBadge === config.floorBadge) {
       map.refreshInsets();
       return result(true);
     }
-    // Colours and label text are fixed when the engine is built: rebuild it where it was.
+    // Colours and label text (badges too) are fixed when the engine is built: rebuild it where it was.
     const v = map.getView();
     const restore = { building: v.building, view: v.view, floor: v.floor, room: selectedRoom };
     quiet = true;

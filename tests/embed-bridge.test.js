@@ -269,3 +269,14 @@ test('rotation: view events carry rotated; resetHeading turns back (no-op when n
   assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'A3T', floor: '2F', rotated: false });
   await assert.rejects(api.resetHeading({ animated: 1 }), BridgeArgumentError);
 });
+
+test('configure floorBadge: validated; switching it rebuilds like the locale does', async () => {
+  const { bridge, api, engine, optionsSeen } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.configure({ floorBadge: 'name' }), { ok: true });
+  assert.equal(engine.maps.length, 2);
+  assert.equal(optionsSeen.at(-1).floorBadge, 'name');
+  assert.deepEqual(await api.configure({ floorBadge: 'name' }), { ok: true });
+  assert.equal(engine.maps.length, 2, 'unchanged: no rebuild');
+  await assert.rejects(api.configure({ floorBadge: 'none' }), /floorBadge must be one of/);
+});

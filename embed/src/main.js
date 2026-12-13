@@ -37,6 +37,7 @@ const initialConfig = {
   colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   locale: localeFromLanguage(navigator.language),
   insets: { top: 0, right: 0, bottom: 0, left: 0 },
+  floorBadge: 'counts',
 };
 
 function applyDocument(config) {
@@ -53,10 +54,11 @@ function optionsFor(config, data) {
     buildings: localizeBuildings(data.buildings, config.locale),
     colors,
     palette,
-    badgeText: badgeText(config.locale, () => bridge.hasOccupancy),
+    badgeText: badgeText(config.locale, () => bridge.hasOccupancy, config.floorBadge),
     spaceLabel: createSpaceLabel(source.groups),
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
+    overviewPan: 'vertical', // the building overview is a list of floors: scroll it up and down only
     debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug
     showSelection: true,
   };

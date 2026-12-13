@@ -153,6 +153,45 @@ try {
   const extra = name => shot(join('extra', name));
   await expectOk('showBuilding', { building: 'A3T', floor: null, animated: false });
   await extra('dark-building');
+
+  // Building overview: floor badges with counts by default, the floor name only with floorBadge 'name'.
+  const badgeTexts = () => frame.locator('.label.floor-badge').evaluateAll(els => els.filter(e => Number(getComputedStyle(e).opacity) > .5).map(e => e.textContent));
+  if (!(await badgeTexts()).some(t => t.includes('·'))) failures.push('overview badges have no counts by default');
+  await expectOk('configure', { floorBadge: 'name' });
+  await page.waitForTimeout(800);
+  const names = await badgeTexts();
+  if (!names.length || names.some(t => !/^[\w-]+$/.test(t))) failures.push(`floorBadge name: badges ${JSON.stringify(names)}`);
+  console.log('floorBadge name', JSON.stringify(names));
+  await expectOk('configure', { floorBadge: 'counts' });
+
+  // The overview scrolls vertically only: a sideways drag moves nothing, an upward drag scrolls (AM: 14 floors).
+  await expectOk('showBuilding', { building: 'AM', floor: null, animated: false });
+  await page.waitForTimeout(800);
+  const badgeAt = async () => frame.locator('.label.floor-badge').evaluateAll(els => {
+    const el = els.find(e => Number(getComputedStyle(e).opacity) > .5);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent, x: r.x, y: r.y };
+  });
+  const box0 = await frameEl.boundingBox();
+  const drag = async (dx, dy) => {
+    const x = box0.x + 300, y = box0.y + 420;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x + dx * i / 10, y + dy * i / 10);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  };
+  const p0 = await badgeAt();
+  await drag(-140, 0);
+  const p1 = await badgeAt();
+  await drag(0, 160);
+  const p2 = await badgeAt();
+  console.log('overview pan', JSON.stringify({ p0, p1, p2 }));
+  if (!p0 || !p1 || Math.abs(p1.x - p0.x) > 1) failures.push(`overview moved sideways: ${JSON.stringify({ p0, p1 })}`);
+  if (!p2 || (p2.text === p1.text && Math.abs(p2.y - p1.y) < 20)) failures.push(`overview did not scroll vertically: ${JSON.stringify({ p1, p2 })}`);
+  const view = (await events()).filter(e => e.type === "view").at(-1);
+  if (view?.level !== 'building') failures.push(`overview drags changed the view: ${JSON.stringify(view)}`);
   await expectOk('showCampus', { animated: false });
   await extra('dark-campus');
   await expectOk('configure', { colorScheme: 'light', locale: 'en' });

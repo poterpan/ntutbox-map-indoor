@@ -93,7 +93,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 | 方法 | 參數 | 行為 | `ok:false` 的 code |
 |---|---|---|---|
-| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}}` | 可重複呼叫，只改有給的欄位。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式或語系改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
+| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name"}` | 可重複呼叫，只改有給的欄位。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
 | `showCampus` | `{animated?=true}` | 校園層 | `not-loaded` `busy` |
 | `showBuilding` | `{building, floor?: string\|null, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
@@ -166,10 +166,11 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   | | zh-Hant | zh-Hans | en |
   |---|---|---|---|
   | 樓層徽章（有 occupancy） | `3F · 5/12 沒排課` | `3F · 5/12 没排课` | `3F · 5/12 free` |
-  | 樓層徽章（沒有 occupancy） | `3F` | `3F` | `3F` |
+  | 樓層徽章（沒有 occupancy，或 `floorBadge:"name"`） | `3F` | `3F` | `3F` |
   | 正門 | 正門 | 正门 | Entrance |
   | 大樓 | 資料的 `short`（三教） | `short` 逐字轉簡體（`embed/src/strings.js`，缺字保留繁體） | 資料的 `shortEn`；該棟沒有時退回 `short` |
 
+- 整棟圖只能上下捲動與縮放，不能左右拖（它是一列樓層；縮放時保持水平置中）：`createIndoorMap({overviewPan:'vertical'})`。
 - 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
   無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
   `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層、同一類、中心相距 8 m 內（連鎖）的設施合併成一個圖示，放在群組中心，群組裡有一處無障礙就帶記號
