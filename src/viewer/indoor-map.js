@@ -37,6 +37,8 @@ const opts = {
   overviewFit: 'contain',  // 'width': the floor overview fills the width; a tall stack runs past the view and scrolls
                            // (with overviewPan 'vertical'), starting at setView's scrollTo floor (default 1F)
   fitMargin: 0,            // px kept clear around the content in every fitted view, on top of the insets
+  selectable: null,        // layer hook (space) => boolean: which spaces have a key (selectable, highlightable); default classrooms
+  canTapSelect: null,      // (space) => boolean: which of those a tap selects (null: all); a host switches modes without a rebuild
   stickyLabels: false,     // labels on screen keep their place against newly appearing ones (no flicker while zooming)
   roomLabels: 'default',   // 'available-first': free / soon room numbers before busy ones; a number that does not fit
                            // is shown at 80 % before it is hidden (empty-room hosts)
@@ -166,6 +168,7 @@ const layer = createIndoorLayer({
   palette: opts.palette,
   badgeText: opts.badgeText,
   spaceLabel: opts.spaceLabel,
+  ...(opts.selectable ? { selectable: opts.selectable } : {}),
   ...(opts.entranceLabel !== undefined ? { entranceLabel: opts.entranceLabel } : {}),
 });
 const campusGroup = new THREE.Group();
@@ -408,14 +411,129 @@ function labelList() {
       l.shrink = .8;
     }
   }
-  if (!campusLabels.length) return own;
+  const marks = markerLabels();
+  if (!campusLabels.length && !marks.length) return own;
   const out = own.slice();
   for (const l of campusLabels) {
     l.kind = campusFocus?.id === l.building ? 'selected-building' : 'building';
     l.opacity = campusBlend;
     out.push(l);
   }
+  for (const l of marks) out.push(l);
   return out;
+}
+
+// ---- markers (setMarkers) ----
+// A marker points at a building, a floor, a space (GIS spaceId) or a ground point (source coordinates) and is drawn
+// where that place is on the current level: campus on the building (several on one building merge into one) or at the
+// point; overview on the space / floor in the stack; single floor on the space or point of that floor. Never more.
+const MARKER_STYLES = ['target', 'sequence', 'result', 'muted'];
+const MARKER_RANK = { target: 0, sequence: 1, result: 2, muted: 3 };
+let markers = [];
+const markerLabelCache = new Map();
+function markerLabel(id) {
+  let l = markerLabelCache.get(id);
+  if (!l) markerLabelCache.set(id, l = { id: `marker:${id}`, role: 'marker', position: new THREE.Vector3(), text: '', kind: '', opacity: 0, priority: 100 });
+  return l;
+}
+function spaceKeyOf(building, spaceId) {
+  if (!layer.isLoaded(building)) return null;
+  const hit = layer.spaces(building).find(s => s.id === spaceId);
+  return hit ? hit.key : layer.space(spaceId) ? spaceId : null;
+}
+function campusBuildingTop(id) {
+  const box = new THREE.Box3();
+  for (const o of campusGroup.children) if (o.userData.building?.properties?.buildingId === id) box.expandByObject(o);
+  return box.isEmpty() ? null : new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y + .5, (box.min.z + box.max.z) / 2);
+}
+function markerLabels() {
+  if (!markers.length) return [];
+  const out = [];
+  if (currentView === 'campus' || campusBlend > .01) {
+    const byBuilding = new Map();
+    for (const mk of markers) {
+      if (mk.building) {
+        if (!byBuilding.has(mk.building)) byBuilding.set(mk.building, []);
+        byBuilding.get(mk.building).push(mk);
+      } else if (mk.at) {
+        const [x, z] = project(mk.at);
+        const l = markerLabel(mk.id);
+        l.position.set(x, .5, z);
+        l.kind = `marker marker-${mk.style}`; l.text = mk.label || ''; l.opacity = campusBlend;
+        out.push(l);
+      }
+    }
+    for (const [b, list] of byBuilding) {
+      // Where the building's name is (a marker stands just above it), else the top of the building.
+      const top = campusLabels.find(c => c.building === b)?.position?.clone() ?? campusBuildingTop(b);
+      if (!top) continue;
+      list.sort((a, c) => MARKER_RANK[a.style] - MARKER_RANK[c.style]);
+      const l = markerLabel(`campus:${b}`);
+      l.position.copy(top);
+      l.kind = `marker marker-${list[0].style} on-building${list.length > 1 ? ' merged' : ''}`;
+      const seq = list.filter(m => m.label).map(m => m.label);
+      l.text = seq.length ? seq.join('·') : list.length > 1 ? String(list.length) : '';
+      l.opacity = campusBlend;
+      out.push(l);
+    }
+  }
+  if (currentView !== 'campus' && campusBlend < .99 && !layer.animating) {
+    for (const mk of markers) {
+      if (mk.building !== buildingId) continue;
+      let pos = null;
+      if (mk.spaceId && (currentView === 'stacked' || mk.floor === focusFloor)) {
+        const key = spaceKeyOf(mk.building, mk.spaceId);
+        const box = key && layer.roomBox(key);
+        if (box) pos = box.getCenter(new THREE.Vector3()).setY(box.max.y);
+      } else if (!mk.spaceId && mk.floor && currentView === 'stacked' && hasFloor(mk.floor)) {
+        const box = layer.floorBox(buildingId, mk.floor);
+        if (box) pos = box.getCenter(new THREE.Vector3()).setY(box.max.y);
+      } else if (mk.at && mk.floor && currentView === 'floor3d' && mk.floor === focusFloor) {
+        const [x, z] = project(mk.at);
+        pos = new THREE.Vector3(x, focusY + .5, z);
+      }
+      if (!pos) continue;
+      const l = markerLabel(mk.id);
+      l.position.copy(pos);
+      l.kind = `marker marker-${mk.style}`; l.text = mk.label || ''; l.opacity = 1 - campusBlend;
+      out.push(l);
+    }
+  }
+  return out;
+}
+function setMarkers(list) {
+  markers = (list || []).filter(m => MARKER_STYLES.includes(m.style)).map(m => ({
+    id: String(m.id), style: m.style, label: m.label ? String(m.label) : '',
+    building: m.building ?? null, floor: m.floor ?? null, spaceId: m.spaceId ?? null, at: m.at ?? null,
+  }));
+  for (const id of [...markerLabelCache.keys()]) markerLabelCache.delete(id);
+}
+
+// ---- focus / fit on arbitrary places ----
+// Campus view centred on a ground point (source coordinates), zoomed in to about a building's size.
+async function focusPoint(at, { animate = true } = {}) {
+  await ready;
+  if (destroyed || !started || isFlying()) return false;
+  if (currentView !== 'campus') showCampus({ animate: false, land: 'campus' });
+  const base = fittedPose ?? computeFit(campusFrameBox(), 'campus');
+  const [x, z] = project(at);
+  goToPose({ ...base, target: new THREE.Vector3(x, 0, z), zoom: Math.min(CAMPUS_NAV.maxZoom, 3) }, animate);
+  return true;
+}
+// Campus view framing some buildings and ground points (fitPlaces across buildings).
+async function fitCampus({ buildings = [], points = [] } = {}, { animate = true } = {}) {
+  await ready;
+  if (destroyed || !started || isFlying()) return false;
+  if (currentView !== 'campus') showCampus({ animate: false, land: 'campus' });
+  const box = new THREE.Box3();
+  for (const id of buildings) for (const o of campusGroup.children) if (o.userData.building?.properties?.buildingId === id) box.expandByObject(o);
+  for (const at of points) { const [x, z] = project(at); box.expandByPoint(new THREE.Vector3(x - 8, 0, z - 8)).expandByPoint(new THREE.Vector3(x + 8, 4, z + 8)); }
+  if (box.isEmpty()) return false;
+  const whole = fittedPose ?? computeFit(campusFrameBox(), 'campus');
+  const fit = computeFit(box, 'campus');
+  const zoom = THREE.MathUtils.clamp(whole.orthoHeight / fit.orthoHeight, CAMPUS_NAV.minZoom, CAMPUS_NAV.maxZoom);
+  goToPose({ ...whole, target: fit.target, zoom }, animate);
+  return true;
 }
 
 // Campus white model: everything fades with the flight; the selected building dissolves first.
@@ -1418,7 +1536,7 @@ function handleTap(clientX, clientY) {
     else setCampusFocus({ id: b.buildingId, via: 'tap' });
   } else if (currentView === 'stacked') {
     if (hit?.floor) showFloor(hit.floor);
-  } else if (hit?.kind === 'room') {
+  } else if (hit?.kind === 'room' && (!opts.canTapSelect || (hit.space && opts.canTapSelect(hit.space)))) {
     showRoomSheet(hit.key);
   } else if (isSheetOpen()) {
     hideRoomSheet(); // first tap outside a room only dismisses the sheet
@@ -2005,6 +2123,14 @@ return {
   resetView: () => fitCurrent(true),
   /** Standard view of the current level for the current insets (campus whole, overview keeping the floor in the middle, floor whole); keeps a selected room in view. */
   refit,
+  /** Markers [{ id, style: 'target'|'sequence'|'result'|'muted', label?, building?, floor?, spaceId?, at? }] or null. */
+  setMarkers,
+  /** Key of a loaded building's space by GIS spaceId (for selectRoom), or null. */
+  spaceKey: (building, spaceId) => spaceKeyOf(building, spaceId),
+  /** Campus view centred on a ground point in source coordinates. */
+  focusPoint,
+  /** Campus view framing these buildings and ground points. */
+  fitCampus,
   /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
   resetHeading: ({ animate = true } = {}) => { if (!destroyed && started && !isFlying()) resetHeading(animate); },
   /**

@@ -6,6 +6,15 @@
 //   page → app: post({ type: 'ready' | 'view' | 'select' | 'error', … })
 
 export const BRIDGE_MAJOR = 1;
+// Compatible additions to v1, announced in ready (an app checks before calling; an older page simply lacks them).
+export const BRIDGE_MINOR = 2;
+export const CAPABILITIES = Object.freeze([
+  'focusPlace', 'fitPlaces', 'markers', 'markers.target', 'markers.sequence', 'markers.result', 'markers.muted',
+  'selectable', 'select.place', 'refit', 'resetHeading', 'showBuilding.scrollTo', 'showCampus.frame',
+  'setSelection.place', 'configure.floorBadge', 'configure.facilityStyle',
+]);
+const MARKER_STYLES = ['target', 'sequence', 'result', 'muted'];
+const MAX_MARKERS = 200;
 
 const LEVEL = { campus: 'campus', overview: 'building', floor: 'floor' };
 const STATUSES = new Set(['free', 'soon', 'busy', 'unknown']);
@@ -14,6 +23,7 @@ const LOCALES = ['zh-Hant', 'zh-Hans', 'en'];
 const INSET_SIDES = ['top', 'right', 'bottom', 'left'];
 const FLOOR_BADGES = ['counts', 'name'];
 const FACILITY_STYLES = ['full', 'muted'];
+const SELECTABLE = ['classrooms', 'named', 'all'];
 // "building/floor/number"; occupancy-only rooms the GIS cannot place use "building/floor/?code".
 const ROOM_KEY = /^[^/\s]+\/[^/\s]+\/[^/\s]+$/;
 
@@ -46,6 +56,10 @@ export function normalizeConfig(args, base) {
   if (args.locale !== undefined) {
     if (!LOCALES.includes(args.locale)) fail(`locale must be one of ${LOCALES.join(', ')}`);
     out.locale = args.locale;
+  }
+  if (args.selectable !== undefined) {
+    if (!SELECTABLE.includes(args.selectable)) fail(`selectable must be one of ${SELECTABLE.join(', ')}`);
+    out.selectable = args.selectable;
   }
   if (args.facilityStyle !== undefined) {
     if (!FACILITY_STYLES.includes(args.facilityStyle)) fail(`facilityStyle must be one of ${FACILITY_STYLES.join(', ')}`);
@@ -133,6 +147,7 @@ export function createBridge(deps) {
   let focusedBuilding = null; // last campus building the app knows is selected
   let expectedSelect;         // a selection a command is about to make: not echoed as a tap
   let mountedConfig = null;   // the config the current map was built with
+  const markerGroups = new Map(); // group → [{ id, style, label, place }] as given
   let startup = Promise.resolve();
 
   const send = msg => {
@@ -156,7 +171,8 @@ export function createBridge(deps) {
       if (expectedSelect !== undefined && key === expectedSelect) { expectedSelect = undefined; selectedRoom = key; return; }
       if (quiet || key === selectedRoom) { selectedRoom = key; return; }
       selectedRoom = key;
-      send({ type: 'select', room: key, building: room?.buildingId ?? null });
+      // place: the campus spaceId (the room key differs for split or merged spaces); room stays a classroom key only.
+      send({ type: 'select', room: room && room.cls !== undefined && room.cls !== 'classroom' ? null : key, building: room?.buildingId ?? null, place: room?.spaceId ?? null });
     },
     onCampusFocus: focus => {
       const id = focus?.buildingId ?? null;
@@ -209,6 +225,7 @@ export function createBridge(deps) {
       ...callbacks,
     });
     map = m;
+    m.setMarkers?.(engineMarkers()); // markers outlive a rebuild
     stage = 'render';
     await m.ready;
     if (disposed || map !== m) return;
@@ -257,7 +274,7 @@ export function createBridge(deps) {
     const painted = nextFrames(2).then(() => {
       if (disposed) return;
       readySent = true;
-      send({ type: 'ready', bundleVersion: versions.bundleVersion, engineVersion: versions.engineVersion, bridgeMajor: BRIDGE_MAJOR });
+      send({ type: 'ready', bundleVersion: versions.bundleVersion, engineVersion: versions.engineVersion, bridgeMajor: BRIDGE_MAJOR, bridgeMinor: BRIDGE_MINOR, capabilities: [...CAPABILITIES] });
     });
     return Promise.all([startup, painted]).then(() => {
       if (disposed) return;
@@ -281,6 +298,43 @@ export function createBridge(deps) {
     }
   }
 
+  // Place IDs (PLACES-DESIGN §3.2): "A3T" building, "A3T/4F" floor, "A3T/4F/402" / "CB/3F/301#2" / "GH/1F/~…"
+  // space (campus spaceId), or { at: [x, y], building?, floor? } a point in the campus data frame (planar cm, the
+  // frame of the geometry). "poi:…" are resolved by the app from places.json (to a space or a point).
+  function parsePlace(p) {
+    if (isObject(p)) {
+      const at = p.at;
+      if (!Array.isArray(at) || at.length !== 2 || !at.every(n => typeof n === 'number' && Number.isFinite(n))) fail('a point place needs at: [x, y]');
+      if (p.building !== undefined && (typeof p.building !== 'string' || !p.building)) fail('point building must be a string');
+      if (p.floor !== undefined && (typeof p.floor !== 'string' || !p.floor)) fail('point floor must be a string');
+      return { kind: 'point', at: [at[0], at[1]], building: p.building ?? null, floor: p.floor ?? null };
+    }
+    if (typeof p !== 'string' || !p || /\s/.test(p)) fail('place must be a place id or { at: [x, y] }');
+    if (p.startsWith('poi:')) return { kind: 'poi', id: p };
+    const parts = p.split('/');
+    if (parts.some(x => !x)) fail(`place "${p}" has an empty segment`);
+    if (parts.length === 1) return { kind: 'building', building: p, floor: null };
+    if (parts.length === 2) return { kind: 'floor', building: parts[0], floor: parts[1] };
+    return { kind: 'space', building: parts[0], floor: parts[1], spaceId: p };
+  }
+  // Known to the campus data (a space is only checked once its building is loaded).
+  function placeKnown(pl) {
+    if (pl.kind === 'poi') return false;
+    if (pl.kind === 'point' && !pl.building) return true;
+    const floors = floorsOf(pl.building);
+    if (!floors) return false;
+    return !pl.floor || floors.includes(pl.floor);
+  }
+  function placeLabel(p) { return typeof p === 'string' ? p : JSON.stringify(p); }
+  function engineMarkers() {
+    const out = [];
+    for (const [group, list] of markerGroups) for (const mk of list) {
+      const pl = mk.pl;
+      out.push({ id: `${group}:${mk.id}`, style: mk.style, label: mk.label, building: pl.building ?? null, floor: pl.floor ?? null, spaceId: pl.spaceId ?? null, at: pl.at ?? null });
+    }
+    return out;
+  }
+
   function floorsOf(building) {
     return data?.buildingIndex.buildings.find(b => b.buildingId === building)?.floorIds ?? null;
   }
@@ -295,10 +349,10 @@ export function createBridge(deps) {
     });
   };
 
-  const applyConfig = guard(async () => {
+  const applyConfig = guard(async ({ insetsChanged = true } = {}) => {
     if (!map) return result(true);
     if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale && mountedConfig.floorBadge === config.floorBadge) {
-      map.refreshInsets();
+      if (insetsChanged) map.refreshInsets(); // a mode switch (selectable, facilityStyle) leaves the view alone
       return result(true);
     }
     // Colours and label text (badges too) are fixed when the engine is built: rebuild it where it was.
@@ -325,13 +379,15 @@ export function createBridge(deps) {
     // Applied at once (a map still being built picks it up without a rebuild); the map follows in turn.
     configure: args => {
       if (disposed) return Promise.resolve({ ok: false, code: 'disposed' });
+      const before = config.insets;
       try {
         config = normalizeConfig(args ?? {}, config);
       } catch (err) {
         return Promise.reject(err);
       }
+      const insetsChanged = INSET_SIDES.some(k => config.insets[k] !== before[k]);
       deps.onConfig?.(config); // page-level styling (facilityStyle) needs no rebuild
-      return applyConfig();
+      return applyConfig({ insetsChanged });
     },
 
     // frame 'campus': the whole campus (a "back to campus" button); 'building' (default): land on the building just
@@ -342,6 +398,80 @@ export function createBridge(deps) {
       if (!(await ensureMap())) return result(false, 'not-loaded');
       const extra = args.frame === 'campus' ? { campusFrame: 'campus' } : {};
       return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate, ...extra }))));
+    }),
+
+    // A building, floor, space or point (see parsePlace). A space is shown on its floor, selected (any named space,
+    // not only classrooms) and centred; a point without a building centres the campus on it.
+    focusPlace: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      const pl = parsePlace(args.place);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      if (!placeKnown(pl)) return { ok: false, code: 'unknown-place', places: [placeLabel(args.place)] };
+      if (pl.kind === 'point' && !pl.building) return result(...okOrCode(await retry(() => map.focusPoint(pl.at, { animate }))));
+      if (pl.kind === 'building' || (pl.kind === 'point' && !pl.floor)) {
+        return result(...okOrCode(await retry(() => map.setView({ building: pl.building, view: 'overview', floor: null, animate }))));
+      }
+      if (pl.kind === 'floor' || pl.kind === 'point') {
+        return result(...okOrCode(await retry(() => map.setView({ building: pl.building, view: 'floor', floor: pl.floor, animate }))));
+      }
+      const shown = await retry(() => map.setView({ building: pl.building, view: 'floor', floor: pl.floor, animate }));
+      if (shown !== true) return result(...okOrCode(shown));
+      const key = map.spaceKey(pl.building, pl.spaceId);
+      if (!key) return { ok: false, code: 'unknown-place', places: [pl.spaceId] };
+      const r = await retry(async () => {
+        expectedSelect = key;
+        if (await map.selectRoom(key, { animate, center: true })) return true;
+        expectedSelect = undefined;
+        return false;
+      });
+      return result(...okOrCode(r));
+    }),
+
+    // The smallest level holding every place: one floor → that floor; one building → its overview (opening at the
+    // first place's floor); several buildings or points → the campus framing them all.
+    fitPlaces: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (!Array.isArray(args.places) || !args.places.length) fail('places must be a non-empty array');
+      const list = args.places.map(parsePlace);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      const unknown = list.map((pl, i) => (placeKnown(pl) ? null : placeLabel(args.places[i]))).filter(Boolean);
+      if (unknown.length) return { ok: false, code: 'unknown-place', places: unknown };
+      const buildings = [...new Set(list.map(pl => pl.building).filter(Boolean))];
+      const loosePoints = list.filter(pl => pl.kind === 'point' && !pl.building).map(pl => pl.at);
+      if (buildings.length === 1 && !loosePoints.length) {
+        const floors = [...new Set(list.map(pl => pl.floor))];
+        if (floors.length === 1 && floors[0]) {
+          return result(...okOrCode(await retry(() => map.setView({ building: buildings[0], view: 'floor', floor: floors[0], animate }))));
+        }
+        const first = list.find(pl => pl.floor)?.floor ?? null;
+        return result(...okOrCode(await retry(() => map.setView({ building: buildings[0], view: 'overview', floor: null, animate, ...(first ? { scrollTo: first } : {}) }))));
+      }
+      return result(...okOrCode(await retry(() => map.fitCampus({ buildings, points: loosePoints }, { animate }))));
+    }),
+
+    // Replaces one group of markers (null clears it). Groups are independent of each other, of occupancy and of the
+    // selection, and survive a rebuild. style: target | sequence (label = its number) | result | muted.
+    setMarkers: guard(async args => {
+      const group = args.group === undefined ? 'default' : args.group;
+      if (typeof group !== 'string' || !group) fail('group must be a string');
+      if (args.markers !== null && !Array.isArray(args.markers)) fail('markers must be an array or null');
+      if (args.markers === null) { markerGroups.delete(group); map?.setMarkers(engineMarkers()); return result(true); }
+      const list = args.markers.map((m, i) => {
+        if (!isObject(m)) fail(`marker ${i} must be an object`);
+        if (typeof m.id !== 'string' && typeof m.id !== 'number') fail(`marker ${i} needs an id`);
+        if (!MARKER_STYLES.includes(m.style)) fail(`marker ${m.id}: style must be one of ${MARKER_STYLES.join(', ')}`);
+        if (m.label !== undefined && (typeof m.label !== 'string' || m.label.length > 3)) fail(`marker ${m.id}: label is at most 3 characters`);
+        return { id: String(m.id), style: m.style, label: m.label ?? '', place: m.place, pl: parsePlace(m.place) };
+      });
+      const total = list.length + [...markerGroups].filter(([g]) => g !== group).reduce((n, [, l]) => n + l.length, 0);
+      if (total > MAX_MARKERS) return result(false, 'too-many');
+      if (data) {
+        const unknown = list.filter(m => !placeKnown(m.pl)).map(m => placeLabel(m.place));
+        if (unknown.length) return { ok: false, code: 'unknown-place', places: unknown };
+      }
+      markerGroups.set(group, list);
+      map?.setMarkers(engineMarkers());
+      return result(true);
     }),
 
     // The standard view of the current level for the current insets (call after a panel changed size).

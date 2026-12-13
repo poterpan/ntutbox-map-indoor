@@ -2,7 +2,7 @@
 // events reach the app. The real engine is exercised by tests/visual/embed-shots.mjs (WebGL).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BridgeArgumentError, createBridge, normalizeOccupancy } from '../embed/src/bridge.js';
+import { BRIDGE_MINOR, BridgeArgumentError, CAPABILITIES, createBridge, normalizeOccupancy } from '../embed/src/bridge.js';
 
 const CAMPUS = {
   buildingIndex: { buildings: [{ buildingId: 'A3T', floorIds: ['1F', '2F', '3F'] }, { buildingId: 'CB', floorIds: ['1F', '4F'] }] },
@@ -48,6 +48,10 @@ function fakeEngine({ refuse = 0 } = {}) {
       },
       refreshInsets: () => calls.push(['refreshInsets']),
       refit: async o => { calls.push(['refit', o]); return true; },
+      spaceKey: (b, id) => (id.endsWith('/999') ? null : id),
+      focusPoint: async (at, o) => { calls.push(['focusPoint', at, o]); state.view = 'campus'; opts.onViewChange(info()); return true; },
+      fitCampus: async (spec, o) => { calls.push(['fitCampus', spec, o]); state.view = 'campus'; opts.onViewChange(info()); return true; },
+      setMarkers: list => calls.push(['setMarkers', list]),
       resetHeading: o => { calls.push(['resetHeading', o]); state.rotated = false; opts.onViewChange(info()); },
       rotate: () => { state.rotated = true; opts.onViewChange(info()); }, // a two-finger twist
       getView: info,
@@ -84,7 +88,7 @@ test('start: ready after the first frame, then the campus view', async () => {
   const { bridge, posted, map } = setup();
   await bridge.start();
   assert.deepEqual(posted, [
-    { type: 'ready', bundleVersion: '1.20261211.50309', engineVersion: '0.13.0', bridgeMajor: 1 },
+    { type: 'ready', bundleVersion: '1.20261211.50309', engineVersion: '0.13.0', bridgeMajor: 1, bridgeMinor: BRIDGE_MINOR, capabilities: [...CAPABILITIES] },
     { type: 'view', level: 'campus', rotated: false },
   ]);
   assert.equal(map().opts.initialView, 'campus');
@@ -174,7 +178,7 @@ test('focusRoom: flies, centres and selects without echoing a select; taps do ec
   assert.equal(posted.filter(m => m.type === 'select').length, 0);
   assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'CB', floor: '4F', rotated: false });
   map().tapRoom('CB/4F/415');
-  assert.deepEqual(posted.at(-1), { type: 'select', room: 'CB/4F/415', building: 'CB' });
+  assert.deepEqual(posted.at(-1), { type: 'select', room: 'CB/4F/415', building: 'CB', place: null });
   assert.deepEqual(await api.focusRoom({ room: 'CB/4F/999' }), { ok: false, code: 'unknown-room' });
   assert.deepEqual(await api.focusRoom({ room: 'CB/9F/1' }), { ok: false, code: 'unknown-floor' });
   await assert.rejects(api.focusRoom({ room: 'CB-4F-414' }), BridgeArgumentError);
@@ -356,4 +360,70 @@ test('configure facilityStyle: validated, applied to the page without a rebuild'
   assert.deepEqual(seen, ['muted']);
   assert.equal(engine.maps.length, 1);
   await assert.rejects(bridge.api.configure({ facilityStyle: 'loud' }), /facilityStyle must be one of/);
+});
+
+test('focusPlace: building → overview, floor → floor, space → selected and centred, point → campus; unknown places', async () => {
+  const { bridge, api, posted, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.focusPlace({ place: 'CB', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'overview', floor: null, animate: false }]);
+  assert.deepEqual(await api.focusPlace({ place: 'A3T/2F', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'A3T', view: 'floor', floor: '2F', animate: false }]);
+  assert.deepEqual(await api.focusPlace({ place: 'CB/4F/416A', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['selectRoom', 'CB/4F/416A', { animate: false, center: true }]);
+  assert.equal(posted.filter(m => m.type === 'select').length, 0, 'a command selection is not echoed');
+  assert.deepEqual(await api.focusPlace({ place: { at: [120000, -30000] }, animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['focusPoint', [120000, -30000], { animate: false }]);
+  assert.deepEqual(await api.focusPlace({ place: 'CB/4F/999' }), { ok: false, code: 'unknown-place', places: ['CB/4F/999'] });
+  assert.deepEqual(await api.focusPlace({ place: 'ZZ' }), { ok: false, code: 'unknown-place', places: ['ZZ'] });
+  assert.deepEqual(await api.focusPlace({ place: 'poi:main-gate' }), { ok: false, code: 'unknown-place', places: ['poi:main-gate'] });
+  await assert.rejects(api.focusPlace({ place: { at: [1] } }), /at: \[x, y\]/);
+  await assert.rejects(api.focusPlace({ place: 'A3T//1' }), /empty segment/);
+});
+
+test('fitPlaces: one floor, one building, several buildings or points', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.fitPlaces({ places: ['A3T/2F/201', 'A3T/2F/202'], animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'A3T', view: 'floor', floor: '2F', animate: false }]);
+  assert.deepEqual(await api.fitPlaces({ places: ['CB/4F/414', 'CB/1F/101'], animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'overview', floor: null, animate: false, scrollTo: '4F' }]);
+  assert.deepEqual(await api.fitPlaces({ places: ['CB/4F/414', 'A3T/2F/201', { at: [1, 2] }], animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['fitCampus', { buildings: ['CB', 'A3T'], points: [[1, 2]] }, { animate: false }]);
+  assert.deepEqual(await api.fitPlaces({ places: ['A3T', 'XX', 'A3T/9F'] }), { ok: false, code: 'unknown-place', places: ['XX', 'A3T/9F'] });
+  await assert.rejects(api.fitPlaces({ places: [] }), /non-empty array/);
+});
+
+test('setMarkers: groups replace independently, survive a rebuild; styles, labels and the limit are checked', async () => {
+  const { bridge, api, engine, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.setMarkers({ group: 'classes', markers: [
+    { id: 'a', place: 'CB/4F/414', style: 'sequence', label: '1' },
+    { id: 'b', place: 'A3T', style: 'sequence', label: '2' },
+  ] }), { ok: true });
+  assert.deepEqual(await api.setMarkers({ markers: [{ id: 'gate', place: { at: [5, 6] }, style: 'target' }] }), { ok: true });
+  assert.deepEqual(map().calls.at(-1)[1].map(m => [m.id, m.style, m.label, m.building, m.floor, m.spaceId, m.at]), [
+    ['classes:a', 'sequence', '1', 'CB', '4F', 'CB/4F/414', null],
+    ['classes:b', 'sequence', '2', 'A3T', null, null, null],
+    ['default:gate', 'target', '', null, null, null, [5, 6]],
+  ]);
+  await api.configure({ colorScheme: 'dark' });
+  assert.equal(engine.maps.length, 2);
+  assert.equal(map().calls.find(c => c[0] === 'setMarkers')?.[1].length, 3, 'a rebuilt map gets the markers back');
+  assert.deepEqual(await api.setMarkers({ group: 'classes', markers: null }), { ok: true });
+  assert.deepEqual(map().calls.at(-1)[1].map(m => m.id), ['default:gate']);
+  await assert.rejects(api.setMarkers({ markers: [{ id: 'x', place: 'CB', style: 'star' }] }), /style must be one of/);
+  await assert.rejects(api.setMarkers({ markers: [{ id: 'x', place: 'CB', style: 'sequence', label: '1234' }] }), /at most 3/);
+  assert.deepEqual(await api.setMarkers({ markers: [{ id: 'x', place: 'QQ/1F', style: 'result' }] }), { ok: false, code: 'unknown-place', places: ['QQ/1F'] });
+  const many = Array.from({ length: 201 }, (_, i) => ({ id: i, place: 'CB', style: 'result' }));
+  assert.deepEqual(await api.setMarkers({ group: 'search', markers: many }), { ok: false, code: 'too-many' });
+});
+
+test('configure selectable: validated, no rebuild', async () => {
+  const { bridge, api, engine } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.configure({ selectable: 'named' }), { ok: true });
+  assert.equal(engine.maps.length, 1);
+  assert.equal(bridge.config.selectable, 'named');
+  await assert.rejects(api.configure({ selectable: 'rooms' }), /selectable must be one of/);
 });

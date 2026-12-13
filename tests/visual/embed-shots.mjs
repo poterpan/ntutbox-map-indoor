@@ -579,6 +579,93 @@ try {
     await p3.close();
   }
 
+  // Places bridge (focusPlace, fitPlaces, setMarkers, selectable, select.place, capabilities) at the app's size.
+  {
+    const W = 402, H = 430, R = 64;
+    const p4 = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 3 });
+    p4.on('pageerror', e => failures.push(`places page error: ${e.message}`));
+    const got = [];
+    await p4.exposeFunction('__ntutboxMapEvent', m => got.push(m));
+    await p4.addInitScript(() => { window.webkit = { messageHandlers: { ntutboxMap: { postMessage: m => window.__ntutboxMapEvent(m) } } }; });
+    await p4.goto(`${base}/embed/index.html`);
+    await p4.waitForFunction(() => window.ntutboxMap, null, { timeout: 20000 });
+    await p4.waitForTimeout(1500);
+    const pcall = (m, a) => p4.evaluate(([m, a]) => window.ntutboxMap[m](a), [m, a]);
+    const pok = async (m, a) => { const r = await pcall(m, a); if (!r?.ok) failures.push(`${m}(${JSON.stringify(a).slice(0, 80)}) → ${JSON.stringify(r)}`); return r; };
+    const visible = sel => p4.$$eval(sel, els => els.filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5)
+      .map(e => { const r = e.getBoundingClientRect(); return { text: e.textContent, cls: e.className, x: r.x + r.width / 2, y: r.y + r.height / 2 }; }));
+    const PDIR = '/tmp/places-bridge';
+    await mkdir(PDIR, { recursive: true });
+    const pshot = name => p4.screenshot({ path: join(PDIR, `${name}.png`) });
+
+    const ready = got.find(e => e.type === 'ready');
+    for (const c of ['focusPlace', 'fitPlaces', 'markers', 'markers.target', 'markers.sequence', 'markers.result', 'markers.muted', 'selectable', 'select.place']) {
+      if (!ready?.capabilities?.includes(c)) failures.push(`ready lacks capability ${c}`);
+    }
+    await pok('configure', { insets: { top: 0, right: R, bottom: 0, left: 0 } });
+    await pok('setMarkers', { group: 'classes', markers: [
+      { id: 'c1', place: 'HR', style: 'sequence', label: '1' },
+      { id: 'c2', place: 'A3T/4F/402', style: 'sequence', label: '2' },
+      { id: 'done', place: 'CB', style: 'muted', label: '0' },
+      { id: 'gate', place: { at: [113000, 20000] }, style: 'target' },
+    ] });
+    await p4.waitForTimeout(800);
+    await pshot('1-campus-markers');
+    const seq = (await visible('.label.marker-sequence')).map(m => m.text).sort();
+    const pins = await visible('.label.marker-target');
+    console.log('campus markers: sequence', JSON.stringify(seq), 'target pins', pins.length);
+    if (seq.join() !== '1,2') failures.push(`campus sequence markers ${JSON.stringify(seq)}`);
+    if (pins.length !== 1) failures.push(`outdoor target marker: ${pins.length} shown`);
+
+    // Two buildings far apart: the campus frames both (宏裕 top-left, 三教 lower down), inside the visible area.
+    await pok('fitPlaces', { places: ['HR', 'A3T'], animated: false });
+    await p4.waitForTimeout(1200);
+    await pshot('2-fitPlaces-HR-A3T');
+    const names = await visible('.label.building, .label.selected-building');
+    const inView = n => names.some(l => l.text === n && l.x > 0 && l.x < W - R && l.y > 0 && l.y < H);
+    console.log('fitPlaces HR+A3T labels', JSON.stringify(names.map(l => l.text)));
+    if (!inView('宏裕') || !inView('三教')) failures.push(`fitPlaces HR+A3T does not show both: ${JSON.stringify(names.map(l => [l.text, Math.round(l.x), Math.round(l.y)]))}`);
+    const shownNames = names.filter(l => l.x > 0 && l.x < W - R && l.y > 0 && l.y < H).length;
+    console.log('fitPlaces: building names in view', shownNames, 'of', names.length);
+    if (shownNames >= names.length) failures.push(`fitPlaces HR+A3T shows the whole campus (${shownNames} names): not zoomed in on the two`);
+
+    // A point outdoors: the campus centred on it.
+    await pok('focusPlace', { place: { at: [113000, 20000] }, animated: false });
+    await p4.waitForTimeout(1200);
+    await pshot('3-focusPlace-point');
+    const pin = (await visible('.label.marker-target'))[0];
+    if (!pin || Math.hypot(pin.x - (W - R) / 2, pin.y - H / 2) > 60) failures.push(`focusPlace point: the pin is at ${JSON.stringify(pin)}`);
+
+    // A research room (not a classroom): its floor, selected and centred, no select echo; only door numbers on the map.
+    const before = got.length;
+    await pok('focusPlace', { place: 'CB/4F/402', animated: false });
+    await pok('setMarkers', { group: 'search', markers: [{ id: 'r', place: 'CB/4F/402', style: 'result' }] });
+    await p4.waitForTimeout(1500);
+    await pshot('4-focusPlace-CB-4F-402');
+    const lastView = got.filter(e => e.type === 'view').at(-1);
+    if (lastView?.building !== 'CB' || lastView?.floor !== '4F') failures.push(`focusPlace CB/4F/402 ended at ${JSON.stringify(lastView)}`);
+    if (got.slice(before).some(e => e.type === 'select' && e.place)) failures.push('focusPlace echoed a select');
+    const dot = (await visible('.label.marker-result'))[0];
+    if (!dot || Math.hypot(dot.x - (W - R) / 2, dot.y - H / 2) > 40) failures.push(`focusPlace CB/4F/402 not centred: ${JSON.stringify(dot)}`);
+    const texts = (await visible('.label')).map(l => l.text);
+    const odd = texts.filter(t => !/^[0-9A-Za-z-]*$/.test(t) && !['stairs', 'elevator', 'restroom', 'water', 'shop', '正門', 'Entrance', '正门'].includes(t));
+    console.log('CB 4F labels', JSON.stringify(texts));
+    if (odd.length) failures.push(`labels other than door numbers on CB 4F: ${JSON.stringify(odd)}`);
+
+    // selectable: a tap on the research room selects nothing for 'classrooms', and reports place for 'named'.
+    await pok('setSelection', { room: null });
+    const tapAt = async () => { const n = got.length; await p4.mouse.click(dot.x, dot.y); await p4.waitForTimeout(500); return got.slice(n).filter(e => e.type === 'select'); };
+    const asClassrooms = await tapAt();
+    await pok('configure', { selectable: 'named' });
+    const asNamed = await tapAt();
+    console.log('tap on CB/4F/402: classrooms', JSON.stringify(asClassrooms), 'named', JSON.stringify(asNamed));
+    if (asClassrooms.some(e => e.place || e.room)) failures.push(`selectable classrooms selected a research room: ${JSON.stringify(asClassrooms)}`);
+    if (!asNamed.some(e => e.place === 'CB/4F/402' && e.room === null)) failures.push(`selectable named: tap gave ${JSON.stringify(asNamed)}`);
+    await pshot('5-selectable-named-tap');
+    await pok('configure', { selectable: 'classrooms' });
+    await p4.close();
+  }
+
   const all = await events();
   const types = all.reduce((m, e) => ({ ...m, [e.type]: (m[e.type] || 0) + 1 }), {});
   console.log('events', JSON.stringify(types));

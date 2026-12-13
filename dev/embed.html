@@ -20,6 +20,7 @@
         <label>colorScheme <select id="scheme"><option>light</option><option>dark</option></select></label>
         <label>locale <select id="locale"><option>zh-Hant</option><option>zh-Hans</option><option>en</option></select></label>
         <label>floorBadge <select id="floorBadge"><option>counts</option><option>name</option></select></label>
+        <label>selectable <select id="selectable"><option>classrooms</option><option>named</option><option>all</option></select></label>
         <label>insets（上 右 下 左）
           <span class="insets"><input id="inTop" type="number" value="0" min="0"><input id="inRight" type="number" value="0" min="0"><input id="inBottom" type="number" value="0" min="0"><input id="inLeft" type="number" value="0" min="0"></span>
         </label>
@@ -37,6 +38,12 @@
         <label>room <input id="room" value="A3T/5F/501" size="14"></label>
         <button data-call="focusRoom">focusRoom</button>
         <button data-call="resetHeading">resetHeading</button>
+        <label>place <input id="focusPlace" value="CB/4F/402" size="14"></label>
+        <button data-call="focusPlace">focusPlace</button>
+        <label>places <input id="fitPlaces" value="HR,A3T" size="16"></label>
+        <button data-call="fitPlaces">fitPlaces</button>
+        <button data-call="markersDemo">setMarkers（示範）</button>
+        <button data-call="markersClear">setMarkers(null)</button>
       </fieldset>
 
       <fieldset>

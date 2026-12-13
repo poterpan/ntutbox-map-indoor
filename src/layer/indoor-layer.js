@@ -729,6 +729,7 @@ export function createIndoorLayer(options = {}) {
       key, buildingId: b, buildingName: BUILDINGS[b]?.name ?? b, floorId, classNumber: p.classNumber,
       gisName: p.name || p.use || '', status: piece.kind || 'unknown',
       occupancy: occupancy?.get(key) || null,
+      spaceId: p.spaceId ?? null, cls: piece.cls,
     };
   }
   // Ground outline [x, z] of one floor's slab (footprint, or the hull of a floor that does not fit it). Hosts
