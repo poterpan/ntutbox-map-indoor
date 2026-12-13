@@ -268,6 +268,14 @@ try {
     await expectOk('setSelection', { place: null });
     await fixShot('campus');
     console.log('campus in frame', await edgesClear('campus'));
+    // "Back to campus" from a building's overview: frame 'campus' shows the whole campus, in frame.
+    await expectOk('showBuilding', { building: 'CB', floor: null, animated: false });
+    await expectOk('showCampus', { animated: false, frame: 'campus' });
+    await expectOk('setSelection', { place: null });
+    await fixShot('campus-back-from-cb');
+    console.log('campus (back from CB) in frame', await edgesClear('campus back from CB'));
+    const campusLabels = await frame.locator('.label.building, .label.selected-building').evaluateAll(els => els.filter(e => Number(getComputedStyle(e).opacity) > .5).length);
+    if (campusLabels < 15) failures.push(`showCampus frame campus shows only ${campusLabels} building labels`);
     await expectOk('showBuilding', { building: 'A3T', floor: '4F', animated: false });
     await fixShot('a3t-4f');
     console.log('A3T 4F in frame', await edgesClear('A3T 4F'));

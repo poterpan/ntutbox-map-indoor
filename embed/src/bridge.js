@@ -328,10 +328,14 @@ export function createBridge(deps) {
       return applyConfig();
     },
 
+    // frame 'campus': the whole campus (a "back to campus" button); 'building' (default): land on the building just
+    // left, as zooming out of it does.
     showCampus: guard(async args => {
       const animate = bool(args.animated, 'animated', true);
+      if (args.frame !== undefined && args.frame !== 'campus' && args.frame !== 'building') fail('frame must be "campus" or "building"');
       if (!(await ensureMap())) return result(false, 'not-loaded');
-      return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate }))));
+      const extra = args.frame === 'campus' ? { campusFrame: 'campus' } : {};
+      return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate, ...extra }))));
     }),
 
     // Back to entrance-down (floor) / north-up (campus). A view event with rotated:false follows once it lands.

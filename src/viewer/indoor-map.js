@@ -1882,7 +1882,7 @@ const ready = start();
 
 const VIEW_IN = { campus: 'campus', overview: 'stacked', floor: 'floor3d' };
 
-async function setView({ building = buildingId, view, floor = null, animate = true, scrollTo = null } = {}) {
+async function setView({ building = buildingId, view, floor = null, animate = true, scrollTo = null, campusFrame = 'building' } = {}) {
   await ready;
   if (destroyed || isFlying() || !started) return false;
   const target = VIEW_IN[view] || (floor ? 'floor3d' : currentView === 'campus' ? 'stacked' : currentView);
@@ -1892,14 +1892,18 @@ async function setView({ building = buildingId, view, floor = null, animate = tr
     if (target === 'campus') {
       await switchBuilding(building, { view: 'keep' });
       if (destroyed) return false;
-      showCampus({ animate });
+      showCampus({ animate, land: campusFrame === 'campus' ? 'campus' : 'building' });
       return true;
     }
     if (currentView === 'campus' && target === 'stacked') { await enterBuildingFromCampus(building); return !destroyed; }
     await switchBuilding(building, { view: target === 'floor3d' ? 'floor3d' : 'stacked', floor });
     return !destroyed && buildingId === building;
   }
-  if (target === 'campus') { if (currentView !== 'campus') showCampus({ animate }); }
+  // campusFrame 'campus': the whole campus (a host's "back to campus"); 'building': land on the building just left.
+  if (target === 'campus') {
+    if (currentView !== 'campus') showCampus({ animate, land: campusFrame === 'campus' ? 'campus' : 'building' });
+    else if (campusFrame === 'campus') fitCurrent(animate);
+  }
   else if (target === 'floor3d') showFloor(floor && hasFloor(floor) ? floor : defaultFloorId(), { animate });
   else if (currentView !== 'stacked') showOverview({ animate });
   else if (scrollTo) goToPose(overviewPose(), animate); // already on the overview: scroll to that floor

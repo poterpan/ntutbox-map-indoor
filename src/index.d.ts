@@ -202,7 +202,7 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   /** Resolves once the first building is shown (or loading failed; see onError). */
   ready: Promise<void>;
   /** Resolves false when refused (destroyed, not started, or a flight in progress). */
-  setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean; /** Overview (overviewFit 'width'): floor to open at. */ scrollTo?: string | null }): Promise<boolean>;
+  setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean; /** Overview (overviewFit 'width'): floor to open at. */ scrollTo?: string | null; /** view 'campus': 'campus' frames the whole campus, 'building' (default) lands on the building just left. */ campusFrame?: 'campus' | 'building' }): Promise<boolean>;
   /** key = "buildingId/floorId/classNumber". Resolves false if the room has no polygon or the call was refused. */
   selectRoom(key: string, options?: { animate?: boolean; /** Also pan the room to the middle of the visible area once landed. */ center?: boolean }): Promise<boolean>;
   setOccupancy(occupancy: Occupancy<O> | null): void;

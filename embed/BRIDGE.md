@@ -94,7 +94,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 | 方法 | 參數 | 行為 | `ok:false` 的 code |
 |---|---|---|---|
 | `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name"}` | 可重複呼叫，只改有給的欄位。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
-| `showCampus` | `{animated?=true}` | 校園層 | `not-loaded` `busy` |
+| `showCampus` | `{animated?=true, frame?: "building"\|"campus"}` | 校園層。`frame`（v1 可選）：`"building"`（預設）落在剛離開的那棟、拉近，跟手勢縮小退出一樣；`"campus"` 取景整個校園（扣 insets、留 16 px），給「‹ 全校」這類明確回全校的按鈕；已在校園層時給 `"campus"` 會重新取景全校 | `not-loaded` `busy` |
 | `showBuilding` | `{building, floor?: string\|null, scrollTo?: string, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層。整棟圖以寬度取景（高樓超出部分上下捲動）；`scrollTo`（v1 可選，樓層 ID）把該層捲到可見區中央，沒給就是 1F（沒有 1F 時最低一層），捲動範圍會被兩端夾住；已在整棟圖時給 `scrollTo` 就只捲動 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
 | `resetHeading` | `{animated?=true}` | 使用者旋轉過（`view.rotated` 為 true）時轉回標準方向：單層正門朝下、校園北朝上，位置與縮放不變。落地後送 `view{rotated:false}`；沒旋轉時什麼都不做 | `not-loaded` |

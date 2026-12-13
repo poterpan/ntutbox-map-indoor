@@ -318,3 +318,15 @@ test('showBuilding scrollTo: passed to the engine for the overview, validated, i
   assert.deepEqual(await api.showBuilding({ building: 'CB', floor: '1F', scrollTo: '4F', animated: false }), { ok: true });
   assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'floor', floor: '1F', animate: false }]);
 });
+
+test('showCampus frame: campus asks the engine for the whole campus; default lands on the building', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  await api.showBuilding({ building: 'CB' });
+  assert.deepEqual(await api.showCampus({ animated: false, frame: 'campus' }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { view: 'campus', animate: false, campusFrame: 'campus' }]);
+  await api.showBuilding({ building: 'CB' });
+  await api.showCampus({ animated: false });
+  assert.deepEqual(map().calls.at(-1), ['setView', { view: 'campus', animate: false }]);
+  await assert.rejects(api.showCampus({ frame: 'all' }), /frame must be/);
+});
