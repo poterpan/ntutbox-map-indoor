@@ -44,7 +44,7 @@ current.json  →  manifest.<hash>.json  →  buildings.<hash>.json
   "outline":[[[[x,y],...]]]}, ...]}
 ```
 
-- 全校 52 棟都有 `outline`；只有 31 棟有室內資料的才有 `floors`（由下到上排序，同 `floorRank`）。
+- 全部 51 棟都有 `outline`；其中 48 棟有室內資料，才有 `floors`（由下到上排序，同 `floorRank`），合計 293 層。數字隨資料更新。
 - `entrance.bearing`：主入口在建物的哪一側（0 = 北、90 = 東）。只有人工確認過的才有；沒有這個欄位時，`campusCdnSource` 當作朝北（0）並標 `entranceConfirmed: false`。
 - `aliases`、`nameEn`、`short`、`shortEn`、`campus` 有值才出現。
 - `short`：中文簡稱（三教、綜科），地圖上的大樓標籤用它。`shortEn`（字串，可選）：英文簡稱，給英文介面的大樓標籤用；
@@ -76,6 +76,11 @@ current.json  →  manifest.<hash>.json  →  buildings.<hash>.json
 
 給排課資料對教室用：`buildings[]`（`building_id`、`name`、`aliases`、`floor_ids`）、
 `rooms[]`（`building_id`、`floor_id`、`class_number`、`name`、`use`）。
+
+## `places.json`
+
+搜尋用的地點索引（棟、層、有名稱的空間、人工地點），自帶 `places_version`，跟 `schema_version` 分開升級。引擎不讀它；
+北科盒子 App 用它把搜尋結果換成地點 ID 再交給地圖（`embed/BRIDGE.md`「地點」）。
 
 ## 引擎怎麼用
 
