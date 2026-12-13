@@ -61,7 +61,12 @@ html.fac-muted .indoor-map .label.fac { scale: clamp(0.8, calc(0.8 + (var(--im-z
   font: 800 11px/1 -apple-system, BlinkMacSystemFont, sans-serif; z-index: 4;
   border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .3); transform: translate(-50%, -100%);
 }
-.indoor-map .label.marker-target { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; rotate: -45deg; background: #ff3b30; transform-origin: 50% 100%; translate: 0 -4px; }
+/* target: a red head on a short tail whose tip is the point. */
+.indoor-map .label.marker-target { width: 22px; height: 22px; border-radius: 50%; background: #ff3b30; transform: translate(-50%, calc(-100% - 7px)); }
+.indoor-map .label.marker-target::after {
+  content: ''; position: absolute; left: 50%; top: 100%; transform: translate(-50%, 1px);
+  border: 5px solid transparent; border-top: 8px solid #ff3b30; border-bottom: 0;
+}
 .indoor-map .label.marker-sequence { min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #0a84ff; translate: 0 -2px; }
 .indoor-map .label.marker-result { width: 12px; height: 12px; border-radius: 50%; background: #0a84ff; transform: translate(-50%, -50%); }
 .indoor-map .label.marker-muted { min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; background: #8e8e93; translate: 0 -2px; }

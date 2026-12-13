@@ -634,7 +634,26 @@ try {
     await p4.waitForTimeout(1200);
     await pshot('3-focusPlace-point');
     const pin = (await visible('.label.marker-target'))[0];
-    if (!pin || Math.hypot(pin.x - (W - R) / 2, pin.y - H / 2) > 60) failures.push(`focusPlace point: the pin is at ${JSON.stringify(pin)}`);
+    if (!pin || Math.hypot(pin.x - (W - R) / 2, pin.y + 18 - H / 2) > 10) failures.push(`focusPlace point: the pin is at ${JSON.stringify(pin)}`);
+
+    // The app's case (main gate, a bottom panel over half the map): centred in the visible area above the panel, not
+    // zoomed in too far, and no building highlighted by the framing.
+    await pok('configure', { insets: { top: 0, right: 0, bottom: 215, left: 0 } });
+    await pok('setMarkers', { group: 'classes', markers: null }); // only the gate pin on screen
+    await pok('setMarkers', { group: 'gate', markers: [{ id: 'g', place: { at: [122410, 15070] }, style: 'target' }] });
+    const beforeGate = got.length;
+    await pok('focusPlace', { place: { at: [122410, 15070] }, animated: true });
+    await p4.waitForTimeout(1800);
+    await pshot('3b-focusPlace-gate-bottom-panel');
+    const gate = (await visible('.label.marker-target'))[0];
+    const picked = await visible('.label.selected-building');
+    const gateSelects = got.slice(beforeGate).filter(e => e.type === 'select' && e.building);
+    console.log('gate with a bottom panel: pin', JSON.stringify(gate), 'visible centre', W / 2, (H - 215) / 2, 'highlighted', JSON.stringify(picked.map(l => l.text)));
+    // The pin stands on its point: its head (22 px) is 7 px above it, so the head's centre is 18 px above the point.
+    if (!gate || Math.abs(gate.x - W / 2) > 8 || Math.abs(gate.y + 18 - (H - 215) / 2) > 8) failures.push(`focusPlace point with a bottom panel: pin at ${JSON.stringify(gate)}`);
+    if (picked.length || gateSelects.length) failures.push(`focusPlace point highlighted a building: ${JSON.stringify({ picked: picked.map(l => l.text), gateSelects })}`);
+    await pok('setMarkers', { group: 'gate', markers: null });
+    await pok('configure', { insets: { top: 0, right: R, bottom: 0, left: 0 } });
 
     // A research room (not a classroom): its floor, selected and centred, no select echo; only door numbers on the map.
     const before = got.length;

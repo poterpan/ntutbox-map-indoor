@@ -510,15 +510,34 @@ function setMarkers(list) {
 }
 
 // ---- focus / fit on arbitrary places ----
-// Campus view centred on a ground point (source coordinates), zoomed in to about a building's size.
+// Campus view centred on a ground point (source coordinates) in the visible area (insets), zoomed in to show the
+// point's surroundings (about twice the whole-campus scale).
+const FOCUS_POINT_ZOOM = 2;
 async function focusPoint(at, { animate = true } = {}) {
   await ready;
   if (destroyed || !started || isFlying()) return false;
   if (currentView !== 'campus') showCampus({ animate: false, land: 'campus' });
   const base = fittedPose ?? computeFit(campusFrameBox(), 'campus');
   const [x, z] = project(at);
-  goToPose({ ...base, target: new THREE.Vector3(x, 0, z), zoom: Math.min(CAMPUS_NAV.maxZoom, 3) }, animate);
+  const pose = { ...base, target: new THREE.Vector3(x, 0, z), zoom: Math.min(CAMPUS_NAV.maxZoom, FOCUS_POINT_ZOOM) };
+  centreInVisibleArea(pose);
+  campusReadyHeld = true;
+  if (campusFocus) setCampusFocus(null);
+  goToPose(pose, animate);
   return true;
+}
+// Shift a pose's target so what is at the target sits in the middle of the visible area (insets), not of the stage.
+function centreInVisibleArea(pose) {
+  const W = Math.max(1, root.clientWidth), H = Math.max(1, root.clientHeight);
+  const inset = (cachedInsets = safeInsets());
+  const wpp = (pose.orthoHeight / (pose.zoom ?? 1)) / H;
+  const dx = (inset.left + (W - inset.left - inset.right) / 2 - W / 2) * wpp;
+  const dy = (inset.top + (H - inset.top - inset.bottom) / 2 - H / 2) * wpp;
+  poseCamera(fitCamera, pose);
+  fitCamera.updateMatrixWorld();
+  const right = new THREE.Vector3().setFromMatrixColumn(fitCamera.matrixWorld, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(fitCamera.matrixWorld, 1);
+  pose.target.addScaledVector(right, -dx).addScaledVector(up, dy);
 }
 // Campus view framing some buildings and ground points (fitPlaces across buildings).
 async function fitCampus({ buildings = [], points = [] } = {}, { animate = true } = {}) {
@@ -532,6 +551,8 @@ async function fitCampus({ buildings = [], points = [] } = {}, { animate = true 
   const whole = fittedPose ?? computeFit(campusFrameBox(), 'campus');
   const fit = computeFit(box, 'campus');
   const zoom = THREE.MathUtils.clamp(whole.orthoHeight / fit.orthoHeight, CAMPUS_NAV.minZoom, CAMPUS_NAV.maxZoom);
+  campusReadyHeld = true;
+  if (campusFocus) setCampusFocus(null);
   goToPose({ ...whole, target: fit.target, zoom }, animate);
   return true;
 }
@@ -1030,8 +1051,11 @@ function campusGain(entry, fill) {
   return entry.fill1 ? fill / entry.fill1 : 0;
 }
 
+// A host command that frames part of the campus (focusPoint, fitCampus) must not make a building look picked:
+// "ready" highlighting waits for the user's next gesture.
+let campusReadyHeld = false;
 function updateCampusReadiness() {
-  if (currentView !== 'campus' || isFlying() || campusBlend < .99 || !campusBuilt) { lastCampusZoom = null; return; }
+  if (currentView !== 'campus' || isFlying() || campusBlend < .99 || !campusBuilt || campusReadyHeld) { lastCampusZoom = null; return; }
   const zoomingIn = lastCampusZoom !== null && viewState.zoom > lastCampusZoom * 1.0005;
   lastCampusZoom = viewState.zoom;
 
@@ -1734,6 +1758,7 @@ function isFloorExitZoom(zoom) {
 on(renderer.domElement, 'contextmenu', e => e.preventDefault());
 
 on(renderer.domElement, 'pointerdown', e => {
+  campusReadyHeld = false;
   if (isFlying()) { ignoredPointers.add(e.pointerId); return; }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* synthetic or already released pointer */ }
@@ -1831,6 +1856,7 @@ on(renderer.domElement, 'pointerleave', e => { if (e.pointerType === 'mouse' && 
 let wheelRaw = null, wheelTimer = null;
 on(renderer.domElement, 'wheel', e => {
   e.preventDefault();
+  campusReadyHeld = false;
   if (wheelLocked || isFlying()) {
     // Swallow the rest of this wheel / momentum stream; unlock once it pauses.
     clearTimeout(wheelIdleTimer);
