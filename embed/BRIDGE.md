@@ -184,6 +184,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   淡入以「目前層級的標準取景」（showBuilding／refit 開場的縮放）為基準：標準取景下一定完整顯示（不論大樓多大，
   CB 整層在 402×430 只有每公尺約 2.5 px），只有比它再縮小（0.95→0.7 倍）才淡出（`FADE_IN_RELATIVE`）。密度靠鄰近合併與讓位給房號控制（重疊時房號優先，設施之間 廁所＞電梯＞樓梯＞店家＞飲水）。
   校園層與整棟圖不顯示。
+- 標籤避讓（`stickyLabels`）：已經在畫面上的標籤，不會被剛浮現的標籤擠掉；放大過程中標籤只會出現、不會「出現→消失→再出現」。
+  房號（`roomLabels:'available-first'`）：沒排課／快有課的房號優先於有課的；放不下時先縮到 80%，仍放不下才藏。
 - 狀態配色與排課站 `/rooms/` 一致：free 綠、soon 黃、busy 灰、unknown 淡灰。深色模式是另一組同語意的色
   （`embed/src/theme.js`、`embed/src/embed.css`），深色時頁面底色是 `#121316`，載入前也不會閃白。
 - 不載 3D 模型（GLB）。

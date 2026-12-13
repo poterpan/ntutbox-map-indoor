@@ -534,6 +534,48 @@ try {
     if (std.icons < 6) failures.push(`CB 4F standard framing: ${std.icons} facility icons`);
     if (Math.abs(parseFloat(std.scale) - .8) > .02) failures.push(`muted icons at the standard framing are scale ${std.scale}, not 0.8`);
     if (Math.abs(parseFloat(zoomed.scale) - 1) > .02) failures.push(`muted icons zoomed in are scale ${zoomed.scale}, not 1`);
+
+    // Zooming in never hides a shown label and shows it again (GB 1F: the lift beside 103B used to blink out).
+    await p3.evaluate(() => window.ntutboxMap.showBuilding({ building: 'GB', floor: '1F', animated: false }));
+    await p3.waitForTimeout(1500);
+    const lift = await p3.$$eval('.label.fac-elevator', els => {
+      const el = els.find(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    const trace = [];
+    if (!lift) failures.push('GB 1F: no lift icon at the standard framing');
+    else {
+      for (let i = 0; i < 14; i++) {
+        await p3.evaluate(([x, y]) => document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: -40, clientX: x, clientY: y, bubbles: true, cancelable: true })), [lift.x, lift.y]);
+        await p3.waitForTimeout(300);
+        trace.push(await p3.evaluate(([x, y]) => {
+          const zoom = getComputedStyle(document.querySelector('.indoor-map')).getPropertyValue('--im-zoom');
+          const near = [...document.querySelectorAll('.label.fac-elevator')].map(e => ({ e, r: e.getBoundingClientRect() }))
+            .sort((a, b) => Math.hypot(a.r.x + a.r.width / 2 - x, a.r.y + a.r.height / 2 - y) - Math.hypot(b.r.x + b.r.width / 2 - x, b.r.y + b.r.height / 2 - y))[0];
+          const cs = getComputedStyle(near.e);
+          return [zoom, cs.visibility !== 'hidden' && Number(cs.opacity) > .5 ? 1 : 0];
+        }, [lift.x, lift.y]));
+      }
+      console.log('GB 1F lift while zooming in', JSON.stringify(trace));
+      const v = trace.map(t => t[1]);
+      if (v.some((x, i) => i > 0 && x === 1 && v.slice(0, i).includes(0)) || v[0] === 0) failures.push(`GB 1F lift flickers while zooming: ${JSON.stringify(trace)}`);
+    }
+
+    // Empty-room mode: free / soon room numbers first, shrunk before hidden (CB 4F: 428 and 429 side by side).
+    const { parsePeriods, slotAt, buildOccupancy } = await import('../../dev/course-occupancy.js');
+    const periods = parsePeriods(JSON.parse(await readFile(new URL('../../dev/fixtures/periods-115-1.json', import.meta.url), 'utf8')));
+    const termRooms = JSON.parse(await readFile(new URL('../../dev/fixtures/rooms-115-1.json', import.meta.url), 'utf8'));
+    const occ = Object.fromEntries([...buildOccupancy(termRooms, periods, slotAt(periods, 3, '3')).map].map(([k, r]) => [k, r.status]));
+    await p3.evaluate(r => window.ntutboxMap.setOccupancy({ rooms: r }), occ);
+    await p3.evaluate(() => window.ntutboxMap.showBuilding({ building: 'CB', floor: '4F', animated: false }));
+    await p3.waitForTimeout(1500);
+    await p3.screenshot({ path: join(outDir, '9-app-402x430-CB-4F-occupancy.png') });
+    const nums = await p3.$$eval('.label', els => Object.fromEntries(els.filter(e => /^42[89]$/.test(e.textContent))
+      .map(e => [e.textContent, { shown: getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5, scale: e.style.scale || '1', kind: e.className }])));
+    console.log('CB 4F 428/429', JSON.stringify(nums), 'statuses', occ['CB/4F/428'], occ['CB/4F/429']);
+    for (const n of ['428', '429']) if (!nums[n]?.shown) failures.push(`CB 4F room ${n} is hidden at the standard framing: ${JSON.stringify(nums)}`);
     await p3.close();
   }
 

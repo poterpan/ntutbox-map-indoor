@@ -37,6 +37,9 @@ const opts = {
   overviewFit: 'contain',  // 'width': the floor overview fills the width; a tall stack runs past the view and scrolls
                            // (with overviewPan 'vertical'), starting at setView's scrollTo floor (default 1F)
   fitMargin: 0,            // px kept clear around the content in every fitted view, on top of the insets
+  stickyLabels: false,     // labels on screen keep their place against newly appearing ones (no flicker while zooming)
+  roomLabels: 'default',   // 'available-first': free / soon room numbers before busy ones; a number that does not fit
+                           // is shown at 80 % before it is hidden (empty-room hosts)
   floorFit: 'slab',        // single floor framing: 'slab' (the slab, often the building footprint) or 'spaces' (its own spaces)
   floorOverscan: null,     // single floor: default framing zoom past "whole floor" (null = the preset's 1.12; 1 = whole floor)
   ground: 'plate',         // campus ground: 'plate' (a rectangle under the campus), 'shadow' (only the shadows, on the
@@ -116,6 +119,7 @@ const overlay = createLabelOverlay(root, {
     return c;
   },
   onBadgeClick: l => { if (currentView === 'stacked') showFloor(l.floor); },
+  sticky: !!opts.stickyLabels,
   onBadgeHover: l => setStackHover(l ? l.floor : null),
 });
 
@@ -395,7 +399,15 @@ let lastZoomVar = null;
 function labelList() {
   const own = layer.labels();
   const standard = Math.max(1, root.clientHeight) / Math.max(1e-6, viewState.orthoHeight);
-  for (const l of own) if (l.fadeInRel) l.fadeIn = [l.fadeInRel[0] * standard, l.fadeInRel[1] * standard];
+  const availableFirst = opts.roomLabels === 'available-first';
+  for (const l of own) {
+    if (l.fadeInRel) l.fadeIn = [l.fadeInRel[0] * standard, l.fadeInRel[1] * standard];
+    if (availableFirst && l.status) {
+      l.basePriority ??= l.priority;
+      l.priority = l.basePriority + (l.kind === 'free' || l.kind === 'soon' ? 1 : 0);
+      l.shrink = .8;
+    }
+  }
   if (!campusLabels.length) return own;
   const out = own.slice();
   for (const l of campusLabels) {

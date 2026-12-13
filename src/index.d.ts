@@ -175,6 +175,10 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   floorOverscan?: number | null;
   /** Single floor framing: 'slab' (default, the floor slab, often the whole building footprint) or 'spaces' (the floor's own spaces). */
   floorFit?: 'slab' | 'spaces';
+  /** Labels on screen keep their place against labels that just appeared (no hide-and-show flicker while zooming). Default false. */
+  stickyLabels?: boolean;
+  /** 'available-first': free / soon room numbers win over busy ones; a number that does not fit is tried at 80 % before it is hidden. Default 'default'. */
+  roomLabels?: 'default' | 'available-first';
   /** Campus ground: 'plate' (default, a rectangle under the campus), 'shadow' (no ground, the buildings' shadows fall
    *  on the page background), 'none'. */
   ground?: 'plate' | 'shadow' | 'none';

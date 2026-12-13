@@ -65,6 +65,8 @@ function optionsFor(config, data) {
     fitMargin: 16,           // nothing touches the screen edge or the native panels
     floorOverscan: 1,        // a single floor opens whole (the app's floor list covers the right edge)
     floorFit: 'spaces',      // framed on the floor's own spaces; the building footprint is only background
+    stickyLabels: true,      // no label flickers out and back in while zooming
+    roomLabels: 'available-first', // free / soon room numbers first, shrunk to 80 % before hidden (no effect without a timetable but the shrink)
     ground: (!IN_APP && new URLSearchParams(location.search).get('ground')) || 'shadow', // no rectangle under the campus; shadows fall on the page background (?ground= outside the app: comparisons)
     debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug
     showSelection: true,
