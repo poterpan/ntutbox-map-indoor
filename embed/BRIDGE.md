@@ -152,7 +152,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 與 places.json 同一套 ID（PLACES-DESIGN §3.2）：
 - 棟 `"A3T"`、層 `"A3T/4F"`、空間＝campus spaceId 原樣（`"A3T/4F/402"`、`"CB/3F/301#2"`、`"GH/1F/~…"`）。
-- 點 `{at:[x, y], building?, floor?}`：campus 資料座標框的公分（跟 `indoor/*.json` 幾何的 `g` 同一套，TWD97 減去 buildings.json 的 `frame.origin`）。
+- 點 `{at:[x, y], building?, floor?}`：**EPSG:3826（TWD97）相對 buildings.json `frame.origin` 的公分**，x 向東、y 向北，
+  跟 `indoor/*.json` 幾何的 `g`、places.json 的位置同一套（campus/v1 一律整數公分；頁面也接受小數）。例：原點東 1130 m、北 200 m＝`[113000, 20000]`。
 - `poi:…` 由 App 查 places.json 換成空間或點再傳進來；頁面不讀 places.json，直接給 `poi:` 會回 `unknown-place`。
 
 ### 能力（ready 的 `capabilities`、`bridgeMinor`）
