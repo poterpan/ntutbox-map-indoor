@@ -93,7 +93,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 | 方法 | 參數 | 行為 | `ok:false` 的 code |
 |---|---|---|---|
-| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name"}` | 可重複呼叫，只改有給的欄位。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
+| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name", facilityStyle?:"full"\|"muted"}` | 可重複呼叫，只改有給的欄位。`facilityStyle`（v1 可選，`"full"`｜`"muted"`，預設 full）：設施圖示的強調程度，muted 給空教室模式（標準取景時較安靜，放大到 1.5 倍時恢復完整），不重建地圖。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
 | `showCampus` | `{animated?=true, frame?: "building"\|"campus"}` | 校園層。`frame`（v1 可選）：`"building"`（預設）落在剛離開的那棟、拉近，跟手勢縮小退出一樣；`"campus"` 取景整個校園（扣 insets、留 16 px），給「‹ 全校」這類明確回全校的按鈕；已在校園層時給 `"campus"` 會重新取景全校 | `not-loaded` `busy` |
 | `showBuilding` | `{building, floor?: string\|null, scrollTo?: string, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層。整棟圖以寬度取景（高樓超出部分上下捲動）；`scrollTo`（v1 可選，樓層 ID）把該層捲到可見區中央，沒給就是 1F（沒有 1F 時最低一層），捲動範圍會被兩端夾住；已在整棟圖時給 `scrollTo` 就只捲動 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
@@ -180,8 +180,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
   `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層、同一類、中心相距 8 m 內（連鎖）的設施合併成一個圖示，放在群組中心，群組裡有一處無障礙就帶記號
   （男女廁並排、成對的電梯只剩一個）；同名的飲水點或店家（一間餐廳被切成多塊）不論距離都算一組。門檻是 `MERGE_DISTANCE_M`。
-  手機預設的單層取景（每公尺 3.5–9 px，CB 最低）就看得到圖示，不必先放大：每公尺 2.5–3.2 px 之間淡入（`FADE_IN`），
-  比預設再縮小才消失。密度靠鄰近合併與讓位給房號控制（重疊時房號優先，設施之間 廁所＞電梯＞樓梯＞店家＞飲水）。
+  淡入以「目前層級的標準取景」（showBuilding／refit 開場的縮放）為基準：標準取景下一定完整顯示（不論大樓多大，
+  CB 整層在 402×430 只有每公尺約 2.5 px），只有比它再縮小（0.95→0.7 倍）才淡出（`FADE_IN_RELATIVE`）。密度靠鄰近合併與讓位給房號控制（重疊時房號優先，設施之間 廁所＞電梯＞樓梯＞店家＞飲水）。
   校園層與整棟圖不顯示。
 - 狀態配色與排課站 `/rooms/` 一致：free 綠、soon 黃、busy 灰、unknown 淡灰。深色模式是另一組同語意的色
   （`embed/src/theme.js`、`embed/src/embed.css`），深色時頁面底色是 `#121316`，載入前也不會閃白。

@@ -13,6 +13,7 @@ const SCHEMES = ['light', 'dark'];
 const LOCALES = ['zh-Hant', 'zh-Hans', 'en'];
 const INSET_SIDES = ['top', 'right', 'bottom', 'left'];
 const FLOOR_BADGES = ['counts', 'name'];
+const FACILITY_STYLES = ['full', 'muted'];
 // "building/floor/number"; occupancy-only rooms the GIS cannot place use "building/floor/?code".
 const ROOM_KEY = /^[^/\s]+\/[^/\s]+\/[^/\s]+$/;
 
@@ -45,6 +46,10 @@ export function normalizeConfig(args, base) {
   if (args.locale !== undefined) {
     if (!LOCALES.includes(args.locale)) fail(`locale must be one of ${LOCALES.join(', ')}`);
     out.locale = args.locale;
+  }
+  if (args.facilityStyle !== undefined) {
+    if (!FACILITY_STYLES.includes(args.facilityStyle)) fail(`facilityStyle must be one of ${FACILITY_STYLES.join(', ')}`);
+    out.facilityStyle = args.facilityStyle;
   }
   if (args.floorBadge !== undefined) {
     if (!FLOOR_BADGES.includes(args.floorBadge)) fail(`floorBadge must be one of ${FLOOR_BADGES.join(', ')}`);
@@ -325,6 +330,7 @@ export function createBridge(deps) {
       } catch (err) {
         return Promise.reject(err);
       }
+      deps.onConfig?.(config); // page-level styling (facilityStyle) needs no rebuild
       return applyConfig();
     },
 

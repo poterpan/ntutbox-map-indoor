@@ -288,6 +288,9 @@ export interface SpaceLabelSpec {
   kind?: string;
   /** Fade in between these screen densities [from, to] (px per metre), e.g. to hide long names on small rooms until zoomed in. */
   fadeIn?: [number, number];
+  /** createIndoorMap only: fade in between these multiples of the view's standard framing density (zoom 1), e.g. [.7, .95]:
+   *  always shown at the standard framing, faded only when zoomed out past it. Overrides fadeIn. */
+  fadeInRelative?: [number, number];
   /** Where to put the label, in source coordinates (same frame as the geometry). Default: the space's centroid. */
   at?: [number, number];
 }

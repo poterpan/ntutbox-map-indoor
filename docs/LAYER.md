@@ -198,6 +198,8 @@ createLabelOverlay(container, {
 ```
 
 - 標籤可帶 `fadeIn: [from, to]`（每公尺像素）：在這段密度間淡入（宿主掛鉤 `spaceLabel` 用）。
+  `createIndoorMap` 另外認 `fadeInRelative: [a, b]`：以目前層級標準取景（zoom 1）的密度為 1 的倍數，每幀換算成 `fadeIn`；
+  根元素的 CSS 變數 `--im-zoom` 是目前相對標準取景的縮放，給宿主的樣式漸變用。
 - 每幀 `update(camera, [...layer.labels(), ...宿主自己的標籤])`；正交、透視相機都可（px/m 依相機種類算）。
 - 以 `id` 做差量：只有出現、消失、文字或 class 變了的標籤才動 DOM；文件順序＝清單順序。
 

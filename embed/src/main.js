@@ -38,13 +38,18 @@ const initialConfig = {
   locale: localeFromLanguage(navigator.language),
   insets: { top: 0, right: 0, bottom: 0, left: 0 },
   floorBadge: 'counts',
+  facilityStyle: 'full',
 };
+// Muted facility variant under comparison (M1: faded, M2: smaller and desaturated); outside the app ?muted=m1|m2.
+const MUTED_VARIANT = (!IN_APP && new URLSearchParams(location.search).get('muted')) === 'm1' ? 'm1' : 'm2';
 
 function applyDocument(config) {
   const root = document.documentElement;
   root.classList.toggle('dark', config.colorScheme === 'dark');
   root.lang = config.locale;
   root.style.background = backgroundFor(config.colorScheme);
+  root.classList.toggle('fac-muted-m1', config.facilityStyle === 'muted' && MUTED_VARIANT === 'm1');
+  root.classList.toggle('fac-muted-m2', config.facilityStyle === 'muted' && MUTED_VARIANT === 'm2');
 }
 
 function optionsFor(config, data) {
@@ -102,6 +107,7 @@ bridge = createBridge({
   post,
   versions,
   config,
+  onConfig: applyDocument,
   onDispose: () => {
     removeEventListener('error', onWindowError);
     removeEventListener('unhandledrejection', onRejection);

@@ -382,6 +382,7 @@ export function buildFloor(ctx) {
     };
     if (spec.priority !== undefined) label.priority = spec.priority;
     if (spec.fadeIn) label.fadeIn = spec.fadeIn;
+    if (spec.fadeInRelative) label.fadeInRel = spec.fadeInRelative; // the viewer turns it into fadeIn every frame
     if (!key) label.id = `space:${info.key}`;
     const i = floor.labels.findIndex(l => l.space === info.key);
     if (i < 0) floor.labels.push(label);

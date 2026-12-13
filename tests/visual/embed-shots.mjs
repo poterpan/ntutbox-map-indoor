@@ -413,7 +413,8 @@ try {
 
   // The app's map area (402×430): facility icons show in the default single-floor framing, no zooming needed.
   await setFrame(402, 430);
-  await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
+  // The app's insets there: its floor list covers the right 64 pt (CB 4F's whole-floor framing is then ~2.5 px/m).
+  await expectOk('configure', { insets: { top: 0, right: 64, bottom: 0, left: 0 } });
   for (const [bld, fl] of [['CB', '4F'], ['GH', '1F']]) {
     await expectOk('showBuilding', { building: bld, floor: fl, animated: false });
     await shot(`7-app-402x430-${bld}-${fl}`);
@@ -421,6 +422,13 @@ try {
     console.log(`facility icons at 402x430 default ${bld} ${fl}: ${n}`);
     if (n < 4) failures.push(`402x430 ${bld} ${fl}: only ${n} facility icons in the default framing`);
   }
+  // facilityStyle 'muted' is a page style (no rebuild); the engine publishes the relative zoom for it.
+  await expectOk('configure', { facilityStyle: 'muted' });
+  const mutedState = await frame.locator('html').evaluate(h => ({ cls: h.className, zoom: getComputedStyle(h.querySelector('.indoor-map')).getPropertyValue('--im-zoom') }));
+  console.log('muted', JSON.stringify(mutedState));
+  if (!/fac-muted-m[12]/.test(mutedState.cls) || !mutedState.zoom) failures.push(`facilityStyle muted not applied: ${JSON.stringify(mutedState)}`);
+  await shot('8-app-402x430-GH-1F-muted');
+  await expectOk('configure', { facilityStyle: 'full', insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await setFrame(390, 844);
   await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await expectOk('setSelection', { room: null });

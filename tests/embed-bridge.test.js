@@ -339,3 +339,21 @@ test('refit: passes animated to the engine', async () => {
   assert.deepEqual(map().calls.at(-1), ['refit', { animate: false }]);
   await assert.rejects(api.refit({ animated: 'no' }), /animated must be a boolean/);
 });
+
+test('configure facilityStyle: validated, applied to the page without a rebuild', async () => {
+  const seen = [];
+  const engine = fakeEngine();
+  const posted = [];
+  const bridge = createBridge({
+    container: {}, source: { load: async () => CAMPUS }, createMap: engine.createMap,
+    optionsFor: (config, data) => ({ buildings: data.buildings }), post: m => posted.push(m),
+    versions: { bundleVersion: '1.2.3', engineVersion: '0' },
+    config: { colorScheme: 'light', locale: 'zh-Hant', insets: { top: 0, right: 0, bottom: 0, left: 0 }, facilityStyle: 'full' },
+    frame: cb => setImmediate(cb), onConfig: c => seen.push(c.facilityStyle),
+  });
+  await bridge.start();
+  assert.deepEqual(await bridge.api.configure({ facilityStyle: 'muted' }), { ok: true });
+  assert.deepEqual(seen, ['muted']);
+  assert.equal(engine.maps.length, 1);
+  await assert.rejects(bridge.api.configure({ facilityStyle: 'loud' }), /facilityStyle must be one of/);
+});

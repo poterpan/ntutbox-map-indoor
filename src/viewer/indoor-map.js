@@ -388,8 +388,13 @@ function present(mode, floor, animate) {
 
 // Every label drawn by the overlay: the layer's (room numbers, facilities, floor badges, skip markers),
 // then the campus building names.
+// Labels with fadeInRelative [a, b] fade in between a and b times the density of the view's standard framing
+// (zoom 1), whatever that framing is in px per metre.
+let lastZoomVar = null;
 function labelList() {
   const own = layer.labels();
+  const standard = Math.max(1, root.clientHeight) / Math.max(1e-6, viewState.orthoHeight);
+  for (const l of own) if (l.fadeInRel) l.fadeIn = [l.fadeInRel[0] * standard, l.fadeInRel[1] * standard];
   if (!campusLabels.length) return own;
   const out = own.slice();
   for (const l of campusLabels) {
@@ -1767,6 +1772,9 @@ function animate(now = performance.now()) {
   if (currentView === 'campus') updateCampusCard();
   updateCompass();
   updateRotated();
+  // CSS can follow the zoom relative to the standard framing (1 = as fitted): --im-zoom on the root.
+  const zoomVar = viewState.zoom.toFixed(3);
+  if (zoomVar !== lastZoomVar) { lastZoomVar = zoomVar; root.style.setProperty('--im-zoom', zoomVar); }
   overlay.update(camera, labelList());
   renderer.render(scene, camera);
 }
