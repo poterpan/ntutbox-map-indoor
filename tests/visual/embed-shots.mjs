@@ -426,7 +426,7 @@ try {
   await expectOk('configure', { facilityStyle: 'muted' });
   const mutedState = await frame.locator('html').evaluate(h => ({ cls: h.className, zoom: getComputedStyle(h.querySelector('.indoor-map')).getPropertyValue('--im-zoom') }));
   console.log('muted', JSON.stringify(mutedState));
-  if (!/fac-muted-m[12]/.test(mutedState.cls) || !mutedState.zoom) failures.push(`facilityStyle muted not applied: ${JSON.stringify(mutedState)}`);
+  if (!/fac-muted/.test(mutedState.cls) || !mutedState.zoom) failures.push(`facilityStyle muted not applied: ${JSON.stringify(mutedState)}`);
   await shot('8-app-402x430-GH-1F-muted');
   await expectOk('configure', { facilityStyle: 'full', insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await setFrame(390, 844);
@@ -494,6 +494,47 @@ try {
     if (imgs) failures.push(`${imgs} <img> element(s) in the page`);
     for (const want of [`簡${P}`, `En${P}`, `1${P}`]) if (!literal.includes(want)) failures.push(`label "${want}" not shown literally`);
     await p2.close();
+  }
+
+  // The app's map (402×430, right 64 for its floor list, bottom half under the panel), empty-room mode (muted):
+  // a single floor is framed on its own spaces, every facility icon shows at 80 % size, full size zoomed in.
+  {
+    const W = 402, H = 430, R = 64, BOT = 215;
+    const p3 = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 3 });
+    p3.on('pageerror', e => failures.push(`app-size page error: ${e.message}`));
+    await p3.goto(`${base}/embed/index.html?debug`);
+    await p3.waitForFunction(() => window.ntutboxMap && window.__indoorDebug, null, { timeout: 20000 });
+    await p3.addStyleTag({ content: '.indoor-map-debug{display:none!important}' });
+    await p3.evaluate(([r, b]) => window.ntutboxMap.configure({ colorScheme: 'light', locale: 'zh-Hant', facilityStyle: 'muted', insets: { top: 0, right: r, bottom: b, left: 0 } }), [R, BOT]);
+    const measure = () => p3.evaluate(([b, f]) => {
+      const { layer, camera } = window.__indoorDebug;
+      const root = document.querySelector('.indoor-map'), w = root.clientWidth, h = root.clientHeight;
+      const box = layer.floorSpacesBox(b, f);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let i = 0; i < 8; i++) {
+        const v = box.min.clone().set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(camera);
+        const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
+        x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+      }
+      const icons = [...document.querySelectorAll('.label.fac')].filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5);
+      return { pxm: h / ((camera.top - camera.bottom) / camera.zoom), rect: [x0, y0, x1, y1].map(Math.round), icons: icons.length, scale: icons[0] ? getComputedStyle(icons[0]).scale : null };
+    }, ['CB', '4F']);
+    await p3.evaluate(() => window.ntutboxMap.showBuilding({ building: 'CB', floor: '4F', animated: false }));
+    await p3.waitForTimeout(1500);
+    const std = await measure();
+    await p3.screenshot({ path: join(outDir, '9-app-402x430-CB-4F-muted-standard.png') });
+    for (let i = 0; i < 3; i++) { await p3.evaluate(() => document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: -160, clientX: 169, clientY: 107, bubbles: true, cancelable: true }))); await p3.waitForTimeout(80); }
+    await p3.waitForTimeout(1500);
+    const zoomed = await measure();
+    await p3.screenshot({ path: join(outDir, '9-app-402x430-CB-4F-muted-zoomed.png') });
+    console.log('CB 4F at 402x430 (right 64, bottom 215)', JSON.stringify({ std, zoomed }));
+    const [x0, y0, x1, y1] = std.rect, aw = W - R, ah = H - BOT;
+    if (x0 < 0 || y0 < 0 || x1 > aw || y1 > ah) failures.push(`CB 4F spaces not inside the visible area: ${std.rect} (visible ${aw}×${ah})`);
+    if ((x1 - x0) < .8 * aw && (y1 - y0) < .8 * ah) failures.push(`CB 4F spaces fill only ${Math.round(x1 - x0)}×${Math.round(y1 - y0)} of ${aw}×${ah}`);
+    if (std.icons < 6) failures.push(`CB 4F standard framing: ${std.icons} facility icons`);
+    if (Math.abs(parseFloat(std.scale) - .8) > .02) failures.push(`muted icons at the standard framing are scale ${std.scale}, not 0.8`);
+    if (Math.abs(parseFloat(zoomed.scale) - 1) > .02) failures.push(`muted icons zoomed in are scale ${zoomed.scale}, not 1`);
+    await p3.close();
   }
 
   const all = await events();

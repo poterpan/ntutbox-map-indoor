@@ -37,6 +37,7 @@ const opts = {
   overviewFit: 'contain',  // 'width': the floor overview fills the width; a tall stack runs past the view and scrolls
                            // (with overviewPan 'vertical'), starting at setView's scrollTo floor (default 1F)
   fitMargin: 0,            // px kept clear around the content in every fitted view, on top of the insets
+  floorFit: 'slab',        // single floor framing: 'slab' (the slab, often the building footprint) or 'spaces' (its own spaces)
   floorOverscan: null,     // single floor: default framing zoom past "whole floor" (null = the preset's 1.12; 1 = whole floor)
   ground: 'plate',         // campus ground: 'plate' (a rectangle under the campus), 'shadow' (only the shadows, on the
                            // page background), 'none'
@@ -453,6 +454,12 @@ function showOverview({ animate = true } = {}) {
   goToPose(overviewPose(), animate, { locked: animate });
 }
 
+// What a single floor is framed on: its slab, or (floorFit 'spaces') only its spaces, so a floor much smaller than
+// the building footprint (CB's upper floors) fills the view.
+function floorFitBox(floorId) {
+  return (opts.floorFit === 'spaces' ? layer.floorSpacesBox(buildingId, floorId) : null) || layer.floorBox(buildingId, floorId);
+}
+
 // Overview framing. 'width' fit: a tall stack runs past the view; it opens scrolled to `overviewScrollTo` (setView's
 // scrollTo, else 1F, else the lowest overview floor), clamped so no empty space shows past either end.
 let overviewScrollTo = null;
@@ -501,7 +508,7 @@ function showFloor(floorId, { animate = true } = {}) {
   const box = layer.floorBox(buildingId, floorId);
   aimSun(box.getCenter(new THREE.Vector3()), focusY);
   updateChrome();
-  goToPose(computeFit(box, 'floor3d'), animate, { locked: animate });
+  goToPose(computeFit(floorFitBox(floorId), 'floor3d'), animate, { locked: animate });
 }
 
 function relayoutFloorKeepingCamera(floorId) {
@@ -511,7 +518,7 @@ function relayoutFloorKeepingCamera(floorId) {
   const box = layer.floorBox(buildingId, floorId);
   aimSun(box.getCenter(new THREE.Vector3()), focusY);
   updateChrome();
-  const fit = computeFit(box, 'floor3d');
+  const fit = computeFit(floorFitBox(floorId), 'floor3d');
   goToPose(fit, false); // new canonical pose (fittedPose)
   if (!before) return;
   viewState.target.copy(cur.target).add(fit.target.clone().sub(before));
@@ -1129,7 +1136,7 @@ function fitCurrent(animate) {
   if (currentView !== 'campus' && !layer.isLoaded(buildingId)) return; // still loading: start() frames it
   if (currentView === 'campus') goToPose(computeFit(campusFrameBox(), 'campus'), animate);
   else if (currentView === 'stacked') goToPose(overviewPose(), animate);
-  else goToPose(computeFit(layer.floorBox(buildingId, focusFloor), 'floor3d'), animate);
+  else goToPose(computeFit(floorFitBox(focusFloor), 'floor3d'), animate);
 }
 
 // Point on the horizontal plane at height y under a screen position (orthographic, so always defined).

@@ -40,16 +40,13 @@ const initialConfig = {
   floorBadge: 'counts',
   facilityStyle: 'full',
 };
-// Muted facility variant under comparison (M1: faded, M2: smaller and desaturated); outside the app ?muted=m1|m2.
-const MUTED_VARIANT = (!IN_APP && new URLSearchParams(location.search).get('muted')) === 'm1' ? 'm1' : 'm2';
 
 function applyDocument(config) {
   const root = document.documentElement;
   root.classList.toggle('dark', config.colorScheme === 'dark');
   root.lang = config.locale;
   root.style.background = backgroundFor(config.colorScheme);
-  root.classList.toggle('fac-muted-m1', config.facilityStyle === 'muted' && MUTED_VARIANT === 'm1');
-  root.classList.toggle('fac-muted-m2', config.facilityStyle === 'muted' && MUTED_VARIANT === 'm2');
+  root.classList.toggle('fac-muted', config.facilityStyle === 'muted');
 }
 
 function optionsFor(config, data) {
@@ -67,6 +64,7 @@ function optionsFor(config, data) {
     overviewFit: 'width',    // at full width; a tall building scrolls (showBuilding scrollTo picks the opening floor)
     fitMargin: 16,           // nothing touches the screen edge or the native panels
     floorOverscan: 1,        // a single floor opens whole (the app's floor list covers the right edge)
+    floorFit: 'spaces',      // framed on the floor's own spaces; the building footprint is only background
     ground: (!IN_APP && new URLSearchParams(location.search).get('ground')) || 'shadow', // no rectangle under the campus; shadows fall on the page background (?ground= outside the app: comparisons)
     debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug
     showSelection: true,

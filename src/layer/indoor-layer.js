@@ -684,6 +684,13 @@ export function createIndoorLayer(options = {}) {
     if (!f) return null;
     return f.localBox.clone().translate(new THREE.Vector3(0, floorTargetY(rec, f), 0));
   }
+  // The floor's spaces only (the slab is often the whole building footprint): what a single floor is framed on.
+  function floorSpacesBox(id, floorId) {
+    const rec = built.get(id), f = rec?.floors.get(floorId);
+    if (!f) return null;
+    if (f.spacesBox.isEmpty()) return floorBox(id, floorId);
+    return f.spacesBox.clone().translate(new THREE.Vector3(0, floorTargetY(rec, f), 0));
+  }
   // Union of the floors the presentation shows (stack: the overview subset; otherwise every floor).
   function buildingBox(id) {
     const rec = built.get(id);
@@ -987,6 +994,7 @@ export function createIndoorLayer(options = {}) {
     setEmissive,
     buildingBox,
     floorBox,
+    floorSpacesBox,
     roomBox,
     floors,
     elevation,

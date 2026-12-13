@@ -173,6 +173,8 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   fitMargin?: number;
   /** Single floor: zoom of the opening framing past "whole floor visible". null = the default 1.12; 1 = the whole floor. */
   floorOverscan?: number | null;
+  /** Single floor framing: 'slab' (default, the floor slab, often the whole building footprint) or 'spaces' (the floor's own spaces). */
+  floorFit?: 'slab' | 'spaces';
   /** Campus ground: 'plate' (default, a rectangle under the campus), 'shadow' (no ground, the buildings' shadows fall
    *  on the page background), 'none'. */
   ground?: 'plate' | 'shadow' | 'none';
@@ -493,6 +495,8 @@ export interface IndoorLayer<O extends HasStatus = OccupancyRecord> {
   /** World boxes in the layout the presentation lands in (stack: the overview floors only). */
   buildingBox(buildingId: string): Box3 | null;
   floorBox(buildingId: string, floorId: string): Box3 | null;
+  /** The floor's own spaces, landed (the slab is often the whole building footprint). Falls back to floorBox. */
+  floorSpacesBox(buildingId: string, floorId: string): Box3 | null;
   roomBox(key: string): Box3 | null;
   /** Bottom to top. */
   floors(buildingId: string): FloorStats[];

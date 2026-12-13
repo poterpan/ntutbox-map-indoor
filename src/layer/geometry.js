@@ -294,6 +294,7 @@ export function buildFloor(ctx) {
     pieces: [], meshes: {}, proxy: null, drawables: [], casters: [], labels: [], mats: [], fills: [], spaceEdges: [],
     wallScale: null, fade: 0, fadeTarget: 0, outline: null, outlineFade: 0, outlineTarget: 0, focusEdge: null, focusStyleK: undefined,
     localBox: null, badge: null,
+    spacesBox: new THREE.Box3(), // the floor's own spaces (not the slab, which may be the whole building footprint)
   };
   const classify = ctx.classify || (p => classifyFeature(p, occupancy));
   const isRoomCls = cls => cls === 'classroom' || cls === 'room';
@@ -431,6 +432,7 @@ export function buildFloor(ctx) {
         mesh: caster ? 'cast' : 'base', ranges: null, box: geom.boundingBox.clone(), shape, depth: style.depth, y: style.y,
       };
       floor.pieces.push(piece);
+      floor.spacesBox.union(piece.box);
       parts[piece.mesh].push({ geom, top: style.colors[0], side: style.colors[1], piece });
       if (isRoomCls(cls)) {
         edgeGeoms.push(new THREE.EdgesGeometry(geom, 25).translate(0, .006, 0));
