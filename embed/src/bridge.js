@@ -347,12 +347,15 @@ export function createBridge(deps) {
       const animate = bool(args.animated, 'animated', true);
       if (typeof args.building !== 'string' || !args.building) fail('building must be a string');
       if (args.floor !== undefined && args.floor !== null && typeof args.floor !== 'string') fail('floor must be a string or null');
+      if (args.scrollTo !== undefined && args.scrollTo !== null && typeof args.scrollTo !== 'string') fail('scrollTo must be a floor id or null');
       if (!(await ensureMap())) return result(false, 'not-loaded');
       const floors = floorsOf(args.building);
       if (!floors) return result(false, 'unknown-building');
       const floor = args.floor ?? null;
       if (floor && !floors.includes(floor)) return result(false, 'unknown-floor');
-      return result(...okOrCode(await retry(() => map.setView({ building: args.building, view: floor ? 'floor' : 'overview', floor, animate }))));
+      const scrollTo = floor ? null : args.scrollTo ?? null;
+      if (scrollTo && !floors.includes(scrollTo)) return result(false, 'unknown-floor');
+      return result(...okOrCode(await retry(() => map.setView({ building: args.building, view: floor ? 'floor' : 'overview', floor, animate, ...(scrollTo ? { scrollTo } : {}) }))));
     }),
 
     focusRoom: guard(async args => {

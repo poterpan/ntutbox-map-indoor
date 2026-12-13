@@ -95,7 +95,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 |---|---|---|---|
 | `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name"}` | 可重複呼叫，只改有給的欄位。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
 | `showCampus` | `{animated?=true}` | 校園層 | `not-loaded` `busy` |
-| `showBuilding` | `{building, floor?: string\|null, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
+| `showBuilding` | `{building, floor?: string\|null, scrollTo?: string, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層。整棟圖以寬度取景（高樓超出部分上下捲動）；`scrollTo`（v1 可選，樓層 ID）把該層捲到可見區中央，沒給就是 1F（沒有 1F 時最低一層），捲動範圍會被兩端夾住；已在整棟圖時給 `scrollTo` 就只捲動 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
 | `resetHeading` | `{animated?=true}` | 使用者旋轉過（`view.rotated` 為 true）時轉回標準方向：單層正門朝下、校園北朝上，位置與縮放不變。落地後送 `view{rotated:false}`；沒旋轉時什麼都不做 | `not-loaded` |
 | `setOccupancy` | `{rooms: {[room]: "free"\|"soon"\|"busy"\|"unknown"} \| null}` | 只重新上色（房間集合改變時重建該棟幾何，視圖不動）；`null` 清除。地圖重建（configure）後會沿用 | — |
@@ -171,7 +171,10 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   | 大樓 | 資料的 `short`（三教） | `short` 逐字轉簡體（`embed/src/strings.js`，缺字保留繁體） | 資料的 `shortEn`；該棟沒有時退回 `short` |
 
 - 校園層沒有矩形底座：只畫建築陰影，落在頁面背景上（`ground:'shadow'`，淺色與深色都一樣）。
-- 整棟圖只能上下捲動與縮放，不能左右拖（它是一列樓層；縮放時保持水平置中）：`createIndoorMap({overviewPan:'vertical'})`。
+- 整棟圖只能上下捲動與縮放，不能左右拖（它是一列樓層；縮放時保持水平置中，只有垂直跟著捏合點）：`overviewPan:'vertical'`。
+  以寬度取景（`overviewFit:'width'`），高樓不再縮成一小疊；捲動範圍扣掉 insets：最低層能捲到底部面板之上、最高層能捲到上緣之下。
+  進入整棟一律以該棟重新取景，不沿用它在校園層的位置。
+- 取景（校園、整棟、單層）都扣掉 insets 再留 16 px（`fitMargin`）；單層開場就是整層（`floorOverscan:1`），外框不出畫面。
 - 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
   無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
   `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層、同一類、中心相距 8 m 內（連鎖）的設施合併成一個圖示，放在群組中心，群組裡有一處無障礙就帶記號

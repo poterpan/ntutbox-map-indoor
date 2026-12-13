@@ -167,6 +167,12 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   chrome?: boolean;
   /** 'vertical': the floor overview only pans up and down (zooming keeps it centred horizontally). Default 'both'. */
   overviewPan?: 'both' | 'vertical';
+  /** 'width': the overview fills the width; a tall stack scrolls (with overviewPan 'vertical'), opening at setView's scrollTo (default 1F). Default 'contain'. */
+  overviewFit?: 'contain' | 'width';
+  /** px kept clear around the content in every fitted view, on top of the insets. Default 0. */
+  fitMargin?: number;
+  /** Single floor: zoom of the opening framing past "whole floor visible". null = the default 1.12; 1 = the whole floor. */
+  floorOverscan?: number | null;
   /** Campus ground: 'plate' (default, a rectangle under the campus), 'shadow' (no ground, the buildings' shadows fall
    *  on the page background), 'none'. */
   ground?: 'plate' | 'shadow' | 'none';
@@ -196,7 +202,7 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   /** Resolves once the first building is shown (or loading failed; see onError). */
   ready: Promise<void>;
   /** Resolves false when refused (destroyed, not started, or a flight in progress). */
-  setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean }): Promise<boolean>;
+  setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean; /** Overview (overviewFit 'width'): floor to open at. */ scrollTo?: string | null }): Promise<boolean>;
   /** key = "buildingId/floorId/classNumber". Resolves false if the room has no polygon or the call was refused. */
   selectRoom(key: string, options?: { animate?: boolean; /** Also pan the room to the middle of the visible area once landed. */ center?: boolean }): Promise<boolean>;
   setOccupancy(occupancy: Occupancy<O> | null): void;

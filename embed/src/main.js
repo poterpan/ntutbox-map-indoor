@@ -59,6 +59,9 @@ function optionsFor(config, data) {
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
     overviewPan: 'vertical', // the building overview is a list of floors: scroll it up and down only
+    overviewFit: 'width',    // at full width; a tall building scrolls (showBuilding scrollTo picks the opening floor)
+    fitMargin: 16,           // nothing touches the screen edge or the native panels
+    floorOverscan: 1,        // a single floor opens whole (the app's floor list covers the right edge)
     ground: (!IN_APP && new URLSearchParams(location.search).get('ground')) || 'shadow', // no rectangle under the campus; shadows fall on the page background (?ground= outside the app: comparisons)
     debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug
     showSelection: true,

@@ -34,6 +34,10 @@ const opts = {
   models: null,            // campusModelSource(): 3D building models replacing the white model where available
   chrome: true,            // false: no floor rail or compass (a host that has its own floor and heading controls)
   overviewPan: 'both',     // 'vertical': the floor overview only scrolls up and down (it is a list of floors)
+  overviewFit: 'contain',  // 'width': the floor overview fills the width; a tall stack runs past the view and scrolls
+                           // (with overviewPan 'vertical'), starting at setView's scrollTo floor (default 1F)
+  fitMargin: 0,            // px kept clear around the content in every fitted view, on top of the insets
+  floorOverscan: null,     // single floor: default framing zoom past "whole floor" (null = the preset's 1.12; 1 = whole floor)
   ground: 'plate',         // campus ground: 'plate' (a rectangle under the campus), 'shadow' (only the shadows, on the
                            // page background), 'none'
   showSelection: false,    // true: the selected room gets the layer's outline + tint (hosts without a room card on the map)
@@ -441,7 +445,44 @@ function showOverview({ animate = true } = {}) {
   const box = layer.buildingBox(buildingId);
   aimSun(box.getCenter(new THREE.Vector3()), 0);
   updateChrome();
-  goToPose(computeFit(box, 'stacked', { leftExtra: badgeWidth() + 4 }), animate, { locked: animate });
+  goToPose(overviewPose(), animate, { locked: animate });
+}
+
+// Overview framing. 'width' fit: a tall stack runs past the view; it opens scrolled to `overviewScrollTo` (setView's
+// scrollTo, else 1F, else the lowest overview floor), clamped so no empty space shows past either end.
+let overviewScrollTo = null;
+function overviewPose() {
+  const box = layer.buildingBox(buildingId);
+  const pose = computeFit(box, 'stacked', { leftExtra: badgeWidth() + 4 });
+  if (opts.overviewFit !== 'width') return pose;
+  const ids = overviewFloorIds();
+  const floor = ids.includes(overviewScrollTo) ? overviewScrollTo : ids.includes('1F') ? '1F' : ids[0];
+  const fb = floor && layer.floorBox(buildingId, floor);
+  poseCamera(fitCamera, pose);
+  fitCamera.updateMatrixWorld();
+  const up = new THREE.Vector3().setFromMatrixColumn(fitCamera.matrixWorld, 1);
+  if (fb) pose.target.addScaledVector(up, fb.getCenter(new THREE.Vector3()).dot(up) - box.getCenter(new THREE.Vector3()).dot(up));
+  const t = clampVertical(pose.target.dot(up), box, up, pose.orthoHeight / (pose.zoom ?? 1), pose.target.dot(up));
+  pose.target.addScaledVector(up, t - pose.target.dot(up));
+  return pose;
+}
+
+// Vertical scroll range of the overview (camera-up coordinate of the target): the lowest floor can come up to the
+// bottom of the visible area (above insets.bottom), the highest down to its top (below insets.top). When the stack
+// fits, `fallback` (the fitted position).
+function clampVertical(t, box, up, viewH, fallback) {
+  let t0 = Infinity, t1 = -Infinity;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < 8; i++) {
+    v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+    const d = v.dot(up);
+    t0 = Math.min(t0, d); t1 = Math.max(t1, d);
+  }
+  const inset = cachedInsets || safeInsets(), margin = Math.max(0, Number(opts.fitMargin) || 0);
+  const wpp = viewH / Math.max(1, root.clientHeight);
+  const lo = t0 + viewH / 2 - (inset.bottom + margin) * wpp;
+  const hi = t1 - viewH / 2 + (inset.top + margin) * wpp;
+  return lo > hi ? fallback : THREE.MathUtils.clamp(t, lo, hi);
 }
 
 function showFloor(floorId, { animate = true } = {}) {
@@ -968,6 +1009,8 @@ function computeFit(box, mode, { leftExtra = 0 } = {}) {
   const W = Math.max(1, root.clientWidth), H = Math.max(1, root.clientHeight);
   const inset = safeInsets();
   inset.left += leftExtra;
+  const margin = Math.max(0, Number(opts.fitMargin) || 0);
+  for (const k of ['top', 'right', 'bottom', 'left']) inset[k] += margin;
   const aw = Math.max(80, W - inset.left - inset.right), ah = Math.max(80, H - inset.top - inset.bottom);
   const pose = {
     target: box.getCenter(new THREE.Vector3()),
@@ -991,8 +1034,9 @@ function computeFit(box, mode, { leftExtra = 0 } = {}) {
     min.min(p); max.max(p);
   }
   const w = Math.max(1, max.x - min.x), h = Math.max(1, max.y - min.y);
-  const containPx = Math.min(aw / w, ah / h) * (1 - preset.pad * 2);
-  const overscan = preset.overscan || 1;
+  const widthFit = mode === 'stacked' && opts.overviewFit === 'width';
+  const containPx = (widthFit ? aw / w : Math.min(aw / w, ah / h)) * (1 - preset.pad * 2);
+  const overscan = (mode === 'floor3d' && opts.floorOverscan != null ? Number(opts.floorOverscan) : preset.overscan) || 1;
   const pxPerUnit = containPx * overscan;
   pose.orthoHeight = H / pxPerUnit;
   pose.containZoom = 1 / overscan; // zoom at which the whole content fits again
@@ -1079,7 +1123,7 @@ function stepTween(now) {
 function fitCurrent(animate) {
   if (currentView !== 'campus' && !layer.isLoaded(buildingId)) return; // still loading: start() frames it
   if (currentView === 'campus') goToPose(computeFit(campusFrameBox(), 'campus'), animate);
-  else if (currentView === 'stacked') goToPose(computeFit(layer.buildingBox(buildingId), 'stacked', { leftExtra: badgeWidth() + 4 }), animate);
+  else if (currentView === 'stacked') goToPose(overviewPose(), animate);
   else goToPose(computeFit(layer.floorBox(buildingId, focusFloor), 'floor3d'), animate);
 }
 
@@ -1393,7 +1437,16 @@ function startPinch() {
 // After a gesture: undo any rubber-band and settle on a valid zoom.
 function settleZoom() {
   if (isFlying()) return;
-  if (currentView === 'stacked' && viewState.zoom < 1) fitCurrent(true);
+  if (currentView === 'stacked' && viewState.zoom < 1) {
+    if (opts.overviewPan !== 'vertical' || !fittedPose) { fitCurrent(true); return; }
+    // Back to zoom 1 where the user was scrolled, not to the opening floor.
+    cameraAxes();
+    const target = viewState.target.clone();
+    const t = clampVertical(target.dot(cameraUp), layer.buildingBox(buildingId), cameraUp, fittedPose.orthoHeight, fittedPose.target.dot(cameraUp));
+    target.addScaledVector(cameraUp, t - target.dot(cameraUp));
+    target.addScaledVector(cameraRight, fittedPose.target.dot(cameraRight) - target.dot(cameraRight));
+    goToPose({ ...fittedPose, target }, true);
+  }
   else if (currentView !== 'stacked' && isNavigableView() && viewState.zoom < navMinZoom()) {
     goToPose({ target: viewState.target.clone(), heading: viewState.heading, tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: navMinZoom(), distance: viewState.distance }, true);
   }
@@ -1483,8 +1536,10 @@ function clampOverview() {
   const fs = fittedPose.target.dot(cameraRight), ft = fittedPose.target.dot(cameraUp);
   const sc = (s0 + s1) / 2, tc = (t0 + t1) / 2;
   const s = viewState.target.dot(cameraRight), t = viewState.target.dot(cameraUp);
-  const cs = opts.overviewPan === 'vertical' ? fs : THREE.MathUtils.clamp(s, Math.min(fs, sc - maxS), Math.max(fs, sc + maxS));
-  const ct = THREE.MathUtils.clamp(t, Math.min(ft, tc - maxT), Math.max(ft, tc + maxT));
+  const vertical = opts.overviewPan === 'vertical';
+  const cs = vertical ? fs : THREE.MathUtils.clamp(s, Math.min(fs, sc - maxS), Math.max(fs, sc + maxS));
+  // Vertical-only overviews scroll exactly between their ends, insets included (clampVertical).
+  const ct = vertical ? clampVertical(t, box, cameraUp, viewH, ft) : THREE.MathUtils.clamp(t, Math.min(ft, tc - maxT), Math.max(ft, tc + maxT));
   viewState.target.addScaledVector(cameraRight, cs - s).addScaledVector(cameraUp, ct - t);
 }
 
@@ -1827,10 +1882,11 @@ const ready = start();
 
 const VIEW_IN = { campus: 'campus', overview: 'stacked', floor: 'floor3d' };
 
-async function setView({ building = buildingId, view, floor = null, animate = true } = {}) {
+async function setView({ building = buildingId, view, floor = null, animate = true, scrollTo = null } = {}) {
   await ready;
   if (destroyed || isFlying() || !started) return false;
   const target = VIEW_IN[view] || (floor ? 'floor3d' : currentView === 'campus' ? 'stacked' : currentView);
+  if (target === 'stacked') overviewScrollTo = scrollTo;
   if (building !== buildingId) {
     if (!BUILDINGS[building]) return false;
     if (target === 'campus') {
@@ -1846,6 +1902,7 @@ async function setView({ building = buildingId, view, floor = null, animate = tr
   if (target === 'campus') { if (currentView !== 'campus') showCampus({ animate }); }
   else if (target === 'floor3d') showFloor(floor && hasFloor(floor) ? floor : defaultFloorId(), { animate });
   else if (currentView !== 'stacked') showOverview({ animate });
+  else if (scrollTo) goToPose(overviewPose(), animate); // already on the overview: scroll to that floor
   return true;
 }
 

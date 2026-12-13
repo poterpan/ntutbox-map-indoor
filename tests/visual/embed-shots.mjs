@@ -5,7 +5,7 @@
 // Also checks the bridge end to end: every method resolves, and ready / view / select / error events arrive.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 
@@ -236,6 +236,97 @@ try {
   await page.waitForTimeout(600);
   if (await campusOrStack()) failures.push('facility icons visible in the building overview');
   await expectOk('configure', { colorScheme: 'light' });
+
+  // Framing with the app's insets (right 64 for its floor list, a 320 px bottom panel). Saved to /tmp/overview-fix.
+  {
+    const FIX = '/tmp/overview-fix';
+    await mkdir(FIX, { recursive: true });
+    const W = 390, H = 844, R = 64, BOT = 320;
+    await expectOk('setOccupancy', { rooms: null });
+    await expectOk('configure', { colorScheme: 'light', insets: { top: 0, right: R, bottom: BOT, left: 0 } });
+    const fixShot = async name => { await shot(join('extra', `fix-${name}`)); await writeFile(join(FIX, `${name}.png`), await readFile(join(outDir, 'extra', `fix-${name}.png`))); };
+    const badgeYs = () => frame.locator('.label.floor-badge').evaluateAll(els => Object.fromEntries(els
+      .filter(e => Number(getComputedStyle(e).opacity) > .5)
+      .map(e => { const r = e.getBoundingClientRect(); return [e.textContent.split(' ')[0], { x: Math.round(r.x), y: Math.round(r.y + r.height / 2) }]; })));
+    // Nothing but background along the edges of the visible area: the content is wholly inside it.
+    const edgesClear = async name => {
+      const png = PNG.sync.read(await frameEl.screenshot());
+      const dpr = png.width / W, bg = [0xf0, 0xf2, 0xf6]; // light page background (the frame's corners are rounded)
+      const at = (x, y) => { const i = (Math.round(y * dpr) * png.width + Math.round(x * dpr)) * 4; return [png.data[i], png.data[i + 1], png.data[i + 2]]; };
+      const off = (x, y) => at(x, y).some((c, k) => Math.abs(c - bg[k]) > 6);
+      const bad = [];
+      for (let y = 30; y < H - BOT - 2; y += 2) { if (off(2, y)) bad.push(`left@${y}`); if (off(W - R - 2, y)) bad.push(`right@${y}`); }
+      for (let x = 30; x < W - R - 2; x += 2) { if (off(x, 2)) bad.push(`top@${x}`); if (off(x, H - BOT - 2)) bad.push(`bottom@${x}`); }
+      if (bad.length) failures.push(`${name}: content crosses the visible area's edge (${bad.slice(0, 4).join(', ')}…)`);
+      return bad.length === 0;
+    };
+
+    // The whole campus as it opens (showCampus from a building lands zoomed on it): a rebuild restores the opening view.
+    await expectOk('showCampus', { animated: false });
+    await expectOk('configure', { colorScheme: 'dark' });
+    await expectOk('configure', { colorScheme: 'light' });
+    await expectOk('setSelection', { place: null });
+    await fixShot('campus');
+    console.log('campus in frame', await edgesClear('campus'));
+    await expectOk('showBuilding', { building: 'A3T', floor: '4F', animated: false });
+    await fixShot('a3t-4f');
+    console.log('A3T 4F in frame', await edgesClear('A3T 4F'));
+
+    // CB (tall): full width, opens at 1F; scrollTo 4F puts 4F mid-view; scrolling down stops with B1 above the panel.
+    await expectOk('showBuilding', { building: 'CB', floor: null, animated: false });
+    await fixShot('cb-overview-1f');
+    const open1 = await badgeYs();
+    await expectOk('showBuilding', { building: 'CB', scrollTo: '4F', animated: false });
+    await fixShot('cb-overview-scroll-4f');
+    const open4 = await badgeYs();
+    console.log('CB badges', JSON.stringify({ open1, open4 }));
+    if (!open1['1F'] || open1['1F'].y < 0 || open1['1F'].y > H - BOT) failures.push(`CB opens without 1F in view: ${JSON.stringify(open1)}`);
+    if (!open4['4F'] || Math.abs(open4['4F'].y - (H - BOT) / 2) > 40) failures.push(`CB scrollTo 4F: 4F at ${JSON.stringify(open4['4F'])}, view centre ${(H - BOT) / 2}`);
+    if (Object.keys(open4).length && open4['7F'] && open4['7F'].y < 0) failures.push('CB: the top floor is above the view at scrollTo 4F');
+    const box1 = await frameEl.boundingBox();
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.move(box1.x + 200, box1.y + 480);
+      await page.mouse.down();
+      for (let k = 1; k <= 8; k++) await page.mouse.move(box1.x + 200, box1.y + 480 - k * 45);
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+    }
+    await page.mouse.move(box1.x + 380, box1.y + 800);
+    await page.waitForTimeout(600);
+    await fixShot('cb-overview-scrolled-to-bottom');
+    const bottom = await badgeYs();
+    console.log('CB scrolled to the bottom', JSON.stringify(bottom));
+    if (!bottom.B1 || bottom.B1.y > H - BOT - 10 || bottom.B1.y < (H - BOT) / 2) failures.push(`CB scrolled down: B1 at ${JSON.stringify(bottom.B1)} (panel from ${H - BOT})`);
+
+    // Entering from a building at the campus edge (光華館) frames it like a direct showBuilding.
+    await expectOk('showBuilding', { building: 'GH', floor: null, animated: false });
+    const direct = await badgeYs();
+    await expectOk('showCampus', { animated: false });
+    await expectOk('configure', { colorScheme: 'dark' }); // back to the whole campus, where GH sits at the left edge
+    await expectOk('configure', { colorScheme: 'light' });
+    await page.waitForTimeout(500);
+    const gh = await frame.locator('.label.building, .label.selected-building').evaluateAll(els => {
+      const el = els.find(e => e.textContent === '光華館');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    if (!gh) failures.push('no 光華館 label on the campus');
+    else {
+      // The same path as a tap or a zoom into it (enterBuildingFromCampus), with its flight from the edge.
+      await expectOk('showBuilding', { building: 'GH', floor: null, animated: true });
+      await page.waitForTimeout(1500);
+      const last = (await events()).filter(e => e.type === 'view').at(-1);
+      if (last?.building !== 'GH' || last?.level !== 'building') failures.push(`entering GH from the campus ended at ${JSON.stringify(last)}`);
+      await fixShot('gh-entered-from-campus-edge');
+      const entered = await badgeYs();
+      console.log('GH on the campus at', JSON.stringify(gh), '; direct vs entered', JSON.stringify({ direct, entered }));
+      if (gh.x > 120) failures.push(`光華館 is not at the campus edge (x ${gh.x}): the check proves nothing`);
+      const k = Object.keys(direct)[0];
+      if (!entered[k] || Math.abs(entered[k].x - direct[k].x) > 2) failures.push(`GH entered from the campus edge is framed differently: ${JSON.stringify({ direct, entered })}`);
+    }
+    await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
+  }
 
   // A timetable right after an un-animated showBuilding / focusRoom: with only CB 4F's rooms, the set of floors
   // with rooms changes, the building is rebuilt and 4F moves in the layout; the camera must follow it.

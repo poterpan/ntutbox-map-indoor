@@ -307,3 +307,14 @@ test('setSelection place: a building is highlighted on the campus without a sele
   await assert.rejects(api.setSelection({ room: 'A3T/2F/201', place: 'A3T' }), /either room or place/);
   await assert.rejects(api.setSelection({}), /either room or place/);
 });
+
+test('showBuilding scrollTo: passed to the engine for the overview, validated, ignored for a single floor', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.showBuilding({ building: 'CB', scrollTo: '4F', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'overview', floor: null, animate: false, scrollTo: '4F' }]);
+  assert.deepEqual(await api.showBuilding({ building: 'CB', scrollTo: '9F' }), { ok: false, code: 'unknown-floor' });
+  await assert.rejects(api.showBuilding({ building: 'CB', scrollTo: 4 }), /scrollTo must be/);
+  assert.deepEqual(await api.showBuilding({ building: 'CB', floor: '1F', scrollTo: '4F', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'floor', floor: '1F', animate: false }]);
+});
