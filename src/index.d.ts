@@ -210,6 +210,8 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   resetView(): void;
   /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
   resetHeading(options?: { animate?: boolean }): void;
+  /** Standard view of the current level for the current insets: campus whole, overview at its fit keeping the floor now in the middle (overviewFit 'width'), single floor whole and entrance down; a selected room stays in view. False if refused (flying, not started). */
+  refit(options?: { animate?: boolean }): Promise<boolean>;
   /** Host UI over the map changed size: re-read getInsets, keep the selected room visible. */
   refreshInsets(options?: { animate?: boolean }): void;
   clearSelection(): void;

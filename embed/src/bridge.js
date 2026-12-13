@@ -338,6 +338,13 @@ export function createBridge(deps) {
       return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate, ...extra }))));
     }),
 
+    // The standard view of the current level for the current insets (call after a panel changed size).
+    refit: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      return result(...okOrCode(await retry(() => map.refit({ animate }))));
+    }),
+
     // Back to entrance-down (floor) / north-up (campus). A view event with rotated:false follows once it lands.
     resetHeading: guard(async args => {
       const animate = bool(args.animated, 'animated', true);

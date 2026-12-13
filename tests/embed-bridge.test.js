@@ -47,6 +47,7 @@ function fakeEngine({ refuse = 0 } = {}) {
         return true;
       },
       refreshInsets: () => calls.push(['refreshInsets']),
+      refit: async o => { calls.push(['refit', o]); return true; },
       resetHeading: o => { calls.push(['resetHeading', o]); state.rotated = false; opts.onViewChange(info()); },
       rotate: () => { state.rotated = true; opts.onViewChange(info()); }, // a two-finger twist
       getView: info,
@@ -329,4 +330,12 @@ test('showCampus frame: campus asks the engine for the whole campus; default lan
   await api.showCampus({ animated: false });
   assert.deepEqual(map().calls.at(-1), ['setView', { view: 'campus', animate: false }]);
   await assert.rejects(api.showCampus({ frame: 'all' }), /frame must be/);
+});
+
+test('refit: passes animated to the engine', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.refit({ animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['refit', { animate: false }]);
+  await assert.rejects(api.refit({ animated: 'no' }), /animated must be a boolean/);
 });

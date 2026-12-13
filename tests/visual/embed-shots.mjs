@@ -249,7 +249,7 @@ try {
       .filter(e => Number(getComputedStyle(e).opacity) > .5)
       .map(e => { const r = e.getBoundingClientRect(); return [e.textContent.split(' ')[0], { x: Math.round(r.x), y: Math.round(r.y + r.height / 2) }]; })));
     // Nothing but background along the edges of the visible area: the content is wholly inside it.
-    const edgesClear = async name => {
+    const edgesClear = async (name, BOT = 320) => {
       const png = PNG.sync.read(await frameEl.screenshot());
       const dpr = png.width / W, bg = [0xf0, 0xf2, 0xf6]; // light page background (the frame's corners are rounded)
       const at = (x, y) => { const i = (Math.round(y * dpr) * png.width + Math.round(x * dpr)) * 4; return [png.data[i], png.data[i + 1], png.data[i + 2]]; };
@@ -333,6 +333,34 @@ try {
       const k = Object.keys(direct)[0];
       if (!entered[k] || Math.abs(entered[k].x - direct[k].x) > 2) failures.push(`GH entered from the campus edge is framed differently: ${JSON.stringify({ direct, entered })}`);
     }
+    // A panel collapsing (bottom inset 320 → 80): refit re-centres the overview on the floor that was in the middle,
+    // and a single floor in the new visible area.
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 320, left: 0 } });
+    await expectOk('showBuilding', { building: 'CB', scrollTo: '4F', animated: false });
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 80, left: 0 } });
+    await expectOk('refit', { animated: false });
+    await page.waitForTimeout(600);
+    await fixShot('cb-overview-refit-bottom80');
+    const after = await badgeYs();
+    console.log('CB 4F after refit (visible centre', (H - 80) / 2, ')', JSON.stringify(after['4F']));
+    // A stack that now fits is centred as a whole; one that does not keeps 4F in the middle.
+    const ys = Object.values(after).map(b => b.y);
+    const fits = ys.length && Math.min(...ys) >= 0 && Math.max(...ys) <= H - 80;
+    const got = fits ? (Math.min(...ys) + Math.max(...ys)) / 2 : after['4F']?.y;
+    console.log('CB after refit', fits ? 'fits: stack centre' : 'scrolls: 4F', got);
+    if (got == null || Math.abs(got - (H - 80) / 2) > 40) failures.push(`refit overview: ${fits ? 'stack' : '4F'} centred at ${got}, visible centre ${(H - 80) / 2}`);
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 320, left: 0 } });
+    await expectOk('showBuilding', { building: 'A3T', floor: '4F', animated: false });
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 80, left: 0 } });
+    await expectOk('refit', { animated: false });
+    await page.waitForTimeout(600);
+    await fixShot('a3t-4f-refit-bottom80');
+    const rooms4 = await frame.locator('.label').evaluateAll(els => els
+      .filter(e => /^\d{3}/.test(e.textContent) && getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5)
+      .map(e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+    const cy = rooms4.length ? (Math.min(...rooms4.map(p => p[1])) + Math.max(...rooms4.map(p => p[1]))) / 2 : null;
+    console.log('A3T 4F rooms centre after refit', cy, 'visible centre', (H - 80) / 2, 'in frame', await edgesClear('A3T 4F after refit', 80));
+    if (cy === null || Math.abs(cy - (H - 80) / 2) > 60) failures.push(`refit floor: rooms centred at ${cy}, visible centre ${(H - 80) / 2}`);
     await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   }
 

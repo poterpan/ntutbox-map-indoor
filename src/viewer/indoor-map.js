@@ -1910,6 +1910,33 @@ async function setView({ building = buildingId, view, floor = null, animate = tr
   return true;
 }
 
+// Back to the standard view of the current level for the current insets (a host panel changed size): campus whole,
+// overview at full width keeping the floor now in the middle of the view there, single floor whole and entrance
+// down. A selected room is kept in view.
+async function refit({ animate = true } = {}) {
+  await ready;
+  if (destroyed || !started || isFlying()) return false;
+  cachedInsets = safeInsets();
+  if (currentView === 'stacked' && opts.overviewFit === 'width') {
+    cameraAxes();
+    const inset = cachedInsets, H = Math.max(1, root.clientHeight), wpp = worldPerPixel();
+    const midT = viewState.target.dot(cameraUp) - ((inset.top + (H - inset.top - inset.bottom) / 2) - H / 2) * wpp;
+    let best = null, bestD = Infinity;
+    for (const id of overviewFloorIds()) {
+      const d = Math.abs(layer.floorBox(buildingId, id).getCenter(new THREE.Vector3()).dot(cameraUp) - midT);
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    overviewScrollTo = best;
+  }
+  fitCurrent(animate);
+  if (selectedRoom && currentView === 'floor3d') {
+    const key = selectedRoom.key;
+    await new Promise(done => { const tick = () => (destroyed || !isFlying() && !tween ? done() : requestAnimationFrame(tick)); tick(); });
+    if (!destroyed && selectedRoom?.key === key) revealSelectedRoom(animate);
+  }
+  return true;
+}
+
 async function selectRoom(key, { animate = true, center = false } = {}) {
   const [b, f] = String(key).split('/');
   if (!BUILDINGS[b]) return false;
@@ -1949,6 +1976,8 @@ return {
   enterBuilding: id => enterBuildingFromCampus(id),
   /** Back to the canonical framing of the current view. */
   resetView: () => fitCurrent(true),
+  /** Standard view of the current level for the current insets (campus whole, overview keeping the floor in the middle, floor whole); keeps a selected room in view. */
+  refit,
   /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
   resetHeading: ({ animate = true } = {}) => { if (!destroyed && started && !isFlying()) resetHeading(animate); },
   /**
