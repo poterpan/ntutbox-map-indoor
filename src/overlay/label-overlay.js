@@ -42,6 +42,10 @@ export function createLabelOverlay(container, options = {}) {
     onBadgeHover: null,
     collision: COLLISION,
     declutter: DECLUTTER,
+    // true: labels already on screen keep their place against labels that just appeared, whatever their priority;
+    // zooming in then never hides a shown label (a newcomer waits for room), and the A-hides-B-shows-C chain cannot
+    // make a label flicker out and back in. Labels that are all new at once (a floor appearing) still go by priority.
+    sticky: false,
     pixelsPerMetre,
     ...options,
   };
@@ -102,7 +106,7 @@ export function createLabelOverlay(container, options = {}) {
       }
       // Per-label declutter (host labels): fade in between these screen densities (px per metre).
       if (l.fadeIn && op >= .02) op *= THREE.MathUtils.smoothstep(opts.pixelsPerMetre(camera, l.position, H), l.fadeIn[0], l.fadeIn[1]);
-      if (op < .02) { if (st.el.style.visibility !== 'hidden') st.el.style.visibility = 'hidden'; st.collided = false; continue; }
+      if (op < .02) { if (st.el.style.visibility !== 'hidden') st.el.style.visibility = 'hidden'; st.collided = false; st.shown = false; continue; }
       const p = projected.copy(l.position).project(camera);
       if (!(p.z > -1 && p.z < 1)) { st.el.style.visibility = 'hidden'; continue; }
       st.sx = (p.x * .5 + .5) * W;
@@ -110,15 +114,25 @@ export function createLabelOverlay(container, options = {}) {
       st.op = op;
       if (l.role === 'room' || l.role === 'campus') candidates.push(st); else place(st, false);
     }
-    candidates.sort((a, b) => (b.label.priority || 0) - (a.label.priority || 0));
+    candidates.sort((a, b) => (opts.sticky && a.shown !== b.shown ? (a.shown ? -1 : 1) : 0) || (b.label.priority || 0) - (a.label.priority || 0));
     const { gap, hysteresis } = opts.collision;
+    const rect = (st, f, m) => ({ x0: st.sx - st.w * f / 2 - m, x1: st.sx + st.w * f / 2 + m, y0: st.sy - st.h * f / 2 - m, y1: st.sy + st.h * f / 2 + m });
+    const hits = r => placed.some(q => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
     for (const st of candidates) {
       if (!st.w) { st.w = st.el.offsetWidth; st.h = st.el.offsetHeight; }
       const m = gap + (st.collided ? hysteresis : 0);
-      const r = { x0: st.sx - st.w / 2 - m, x1: st.sx + st.w / 2 + m, y0: st.sy - st.h / 2 - m, y1: st.sy + st.h / 2 + m };
-      st.collided = placed.some(q => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
-      if (!st.collided) placed.push({ x0: st.sx - st.w / 2, x1: st.sx + st.w / 2, y0: st.sy - st.h / 2, y1: st.sy + st.h / 2 });
-      place(st, st.collided);
+      // label.shrink (e.g. .8): a label that does not fit is tried smaller before it is hidden.
+      let f = 1, collided = hits(rect(st, 1, m));
+      const shrink = st.label.shrink;
+      if (collided && shrink > 0 && shrink < 1 && !hits(rect(st, shrink, m))) { collided = false; f = shrink; }
+      st.collided = collided;
+      st.shown = !collided;
+      if (!collided) placed.push(rect(st, f, 0));
+      if (shrink !== undefined || st.scale !== undefined) {
+        const scale = f === 1 ? '' : String(f);
+        if (st.scale !== scale) { st.el.style.scale = scale; st.scale = scale; }
+      }
+      place(st, collided);
     }
   }
 

@@ -43,7 +43,9 @@ map.refreshInsets();  // 底部面板升起等遮擋改變後：選中的教室�
 map.destroy();  // 取消 rAF、移除所有 listener、釋放 WebGL context
 ```
 
-- **引擎只負責地圖本身**：canvas、畫面內標籤、樓層列、指北針（`chrome: false` 關掉樓層列與指北針，給自己有原生控制的宿主）。
+- **引擎只負責地圖本身**：canvas、畫面內標籤、樓層列、指北針（`chrome: false` 關掉樓層列與指北針，給自己有原生控制的宿主；
+  `overviewPan: 'vertical'` 讓整棟圖只能上下捲動、`overviewFit: 'width'` 以寬度取景（高樓上下捲動，`setView({ scrollTo })` 指定開場樓層）、
+  `fitMargin`（px）取景留邊、`floorOverscan: 1` 單層開場顯示整層；`ground: 'shadow'` 拿掉校園底下的矩形底座、陰影直接落在背景上，`'none'` 連陰影都不畫）。
   深色等主題用 `colors`（背景與校園白模）與 `palette`（室內），多語系用 `badgeText`、`spaceLabel`、`entranceLabel`（傳給 layer，見 docs/LAYER.md）。標題、圖例、教室卡片、底部面板都由宿主依 callback 自己畫。
   容器窄於 720 px 或矮於 560 px 時（例如排課站桌機的 620×640 地圖窗格、手機的 358×478），樓層列與指北針自動改成精簡尺寸（根元素加 `.compact`，依容器大小、不看視窗）；樓層多時樓層列自己捲動，按鈕不會被壓扁，也不會疊到指北針。
 - **狀態由宿主推進來**：引擎不懂課表。`status` 是 `free`／`soon`／`busy`／`unknown`；換一節課只重新上色，不重建幾何。

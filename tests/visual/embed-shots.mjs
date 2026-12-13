@@ -5,7 +5,7 @@
 // Also checks the bridge end to end: every method resolves, and ready / view / select / error events arrive.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 
@@ -112,6 +112,18 @@ try {
   await expectOk('configure', { colorScheme: 'light', locale: 'zh-Hant', insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await shot('1-campus');
 
+  // The app preselects the next class's building on the campus: highlighted like a tap, no select echo.
+  const selectsBefore = (await events()).filter(e => e.type === 'select').length;
+  await expectOk('setSelection', { place: 'A3T' });
+  await page.waitForTimeout(600);
+  const highlighted = await frame.locator('.label.selected-building').evaluateAll(els => els.map(e => e.textContent));
+  console.log('preselected building', JSON.stringify(highlighted));
+  if (highlighted.join() !== '三教') failures.push(`setSelection place A3T highlighted ${JSON.stringify(highlighted)}`);
+  if ((await events()).filter(e => e.type === 'select').length !== selectsBefore) failures.push('setSelection place echoed a select');
+  await mkdir(join(outDir, 'extra'), { recursive: true });
+  await shot(join('extra', 'campus-preselected-a3t'));
+  await expectOk('setSelection', { place: null });
+
   // A tap on a campus building selects it (select{building}).
   // (The label floats above the roof; a little lower is the building itself.)
   console.log('tap', JSON.stringify(await tapUntil('.label.building', 14, e => e.type === 'select' && e.building, 'campus select')));
@@ -153,6 +165,45 @@ try {
   const extra = name => shot(join('extra', name));
   await expectOk('showBuilding', { building: 'A3T', floor: null, animated: false });
   await extra('dark-building');
+
+  // Building overview: floor badges with counts by default, the floor name only with floorBadge 'name'.
+  const badgeTexts = () => frame.locator('.label.floor-badge').evaluateAll(els => els.filter(e => Number(getComputedStyle(e).opacity) > .5).map(e => e.textContent));
+  if (!(await badgeTexts()).some(t => t.includes('·'))) failures.push('overview badges have no counts by default');
+  await expectOk('configure', { floorBadge: 'name' });
+  await page.waitForTimeout(800);
+  const names = await badgeTexts();
+  if (!names.length || names.some(t => !/^[\w-]+$/.test(t))) failures.push(`floorBadge name: badges ${JSON.stringify(names)}`);
+  console.log('floorBadge name', JSON.stringify(names));
+  await expectOk('configure', { floorBadge: 'counts' });
+
+  // The overview scrolls vertically only: a sideways drag moves nothing, an upward drag scrolls (AM: 14 floors).
+  await expectOk('showBuilding', { building: 'AM', floor: null, animated: false });
+  await page.waitForTimeout(800);
+  const badgeAt = async () => frame.locator('.label.floor-badge').evaluateAll(els => {
+    const el = els.find(e => Number(getComputedStyle(e).opacity) > .5);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent, x: r.x, y: r.y };
+  });
+  const box0 = await frameEl.boundingBox();
+  const drag = async (dx, dy) => {
+    const x = box0.x + 300, y = box0.y + 420;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x + dx * i / 10, y + dy * i / 10);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  };
+  const p0 = await badgeAt();
+  await drag(-140, 0);
+  const p1 = await badgeAt();
+  await drag(0, 160);
+  const p2 = await badgeAt();
+  console.log('overview pan', JSON.stringify({ p0, p1, p2 }));
+  if (!p0 || !p1 || Math.abs(p1.x - p0.x) > 1) failures.push(`overview moved sideways: ${JSON.stringify({ p0, p1 })}`);
+  if (!p2 || (p2.text === p1.text && Math.abs(p2.y - p1.y) < 20)) failures.push(`overview did not scroll vertically: ${JSON.stringify({ p1, p2 })}`);
+  const view = (await events()).filter(e => e.type === "view").at(-1);
+  if (view?.level !== 'building') failures.push(`overview drags changed the view: ${JSON.stringify(view)}`);
   await expectOk('showCampus', { animated: false });
   await extra('dark-campus');
   await expectOk('configure', { colorScheme: 'light', locale: 'en' });
@@ -185,6 +236,133 @@ try {
   await page.waitForTimeout(600);
   if (await campusOrStack()) failures.push('facility icons visible in the building overview');
   await expectOk('configure', { colorScheme: 'light' });
+
+  // Framing with the app's insets (right 64 for its floor list, a 320 px bottom panel). Saved to /tmp/overview-fix.
+  {
+    const FIX = '/tmp/overview-fix';
+    await mkdir(FIX, { recursive: true });
+    const W = 390, H = 844, R = 64, BOT = 320;
+    await expectOk('setOccupancy', { rooms: null });
+    await expectOk('configure', { colorScheme: 'light', insets: { top: 0, right: R, bottom: BOT, left: 0 } });
+    const fixShot = async name => { await shot(join('extra', `fix-${name}`)); await writeFile(join(FIX, `${name}.png`), await readFile(join(outDir, 'extra', `fix-${name}.png`))); };
+    const badgeYs = () => frame.locator('.label.floor-badge').evaluateAll(els => Object.fromEntries(els
+      .filter(e => Number(getComputedStyle(e).opacity) > .5)
+      .map(e => { const r = e.getBoundingClientRect(); return [e.textContent.split(' ')[0], { x: Math.round(r.x), y: Math.round(r.y + r.height / 2) }]; })));
+    // Nothing but background along the edges of the visible area: the content is wholly inside it.
+    const edgesClear = async (name, BOT = 320) => {
+      const png = PNG.sync.read(await frameEl.screenshot());
+      const dpr = png.width / W, bg = [0xf0, 0xf2, 0xf6]; // light page background (the frame's corners are rounded)
+      const at = (x, y) => { const i = (Math.round(y * dpr) * png.width + Math.round(x * dpr)) * 4; return [png.data[i], png.data[i + 1], png.data[i + 2]]; };
+      const off = (x, y) => at(x, y).some((c, k) => Math.abs(c - bg[k]) > 6);
+      const bad = [];
+      for (let y = 30; y < H - BOT - 2; y += 2) { if (off(2, y)) bad.push(`left@${y}`); if (off(W - R - 2, y)) bad.push(`right@${y}`); }
+      for (let x = 30; x < W - R - 2; x += 2) { if (off(x, 2)) bad.push(`top@${x}`); if (off(x, H - BOT - 2)) bad.push(`bottom@${x}`); }
+      if (bad.length) failures.push(`${name}: content crosses the visible area's edge (${bad.slice(0, 4).join(', ')}…)`);
+      return bad.length === 0;
+    };
+
+    // The whole campus as it opens (showCampus from a building lands zoomed on it): a rebuild restores the opening view.
+    await expectOk('showCampus', { animated: false });
+    await expectOk('configure', { colorScheme: 'dark' });
+    await expectOk('configure', { colorScheme: 'light' });
+    await expectOk('setSelection', { place: null });
+    await fixShot('campus');
+    console.log('campus in frame', await edgesClear('campus'));
+    // "Back to campus" from a building's overview: frame 'campus' shows the whole campus, in frame.
+    await expectOk('showBuilding', { building: 'CB', floor: null, animated: false });
+    await expectOk('showCampus', { animated: false, frame: 'campus' });
+    await expectOk('setSelection', { place: null });
+    await fixShot('campus-back-from-cb');
+    console.log('campus (back from CB) in frame', await edgesClear('campus back from CB'));
+    const campusLabels = await frame.locator('.label.building, .label.selected-building').evaluateAll(els => els.filter(e => Number(getComputedStyle(e).opacity) > .5).length);
+    if (campusLabels < 15) failures.push(`showCampus frame campus shows only ${campusLabels} building labels`);
+    await expectOk('showBuilding', { building: 'A3T', floor: '4F', animated: false });
+    await fixShot('a3t-4f');
+    console.log('A3T 4F in frame', await edgesClear('A3T 4F'));
+
+    // CB (tall): full width, opens at 1F; scrollTo 4F puts 4F mid-view; scrolling down stops with B1 above the panel.
+    await expectOk('showBuilding', { building: 'CB', floor: null, animated: false });
+    await fixShot('cb-overview-1f');
+    const open1 = await badgeYs();
+    await expectOk('showBuilding', { building: 'CB', scrollTo: '4F', animated: false });
+    await fixShot('cb-overview-scroll-4f');
+    const open4 = await badgeYs();
+    console.log('CB badges', JSON.stringify({ open1, open4 }));
+    if (!open1['1F'] || open1['1F'].y < 0 || open1['1F'].y > H - BOT) failures.push(`CB opens without 1F in view: ${JSON.stringify(open1)}`);
+    if (!open4['4F'] || Math.abs(open4['4F'].y - (H - BOT) / 2) > 40) failures.push(`CB scrollTo 4F: 4F at ${JSON.stringify(open4['4F'])}, view centre ${(H - BOT) / 2}`);
+    if (Object.keys(open4).length && open4['7F'] && open4['7F'].y < 0) failures.push('CB: the top floor is above the view at scrollTo 4F');
+    const box1 = await frameEl.boundingBox();
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.move(box1.x + 200, box1.y + 480);
+      await page.mouse.down();
+      for (let k = 1; k <= 8; k++) await page.mouse.move(box1.x + 200, box1.y + 480 - k * 45);
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+    }
+    await page.mouse.move(box1.x + 380, box1.y + 800);
+    await page.waitForTimeout(600);
+    await fixShot('cb-overview-scrolled-to-bottom');
+    const bottom = await badgeYs();
+    console.log('CB scrolled to the bottom', JSON.stringify(bottom));
+    if (!bottom.B1 || bottom.B1.y > H - BOT - 10 || bottom.B1.y < (H - BOT) / 2) failures.push(`CB scrolled down: B1 at ${JSON.stringify(bottom.B1)} (panel from ${H - BOT})`);
+
+    // Entering from a building at the campus edge (光華館) frames it like a direct showBuilding.
+    await expectOk('showBuilding', { building: 'GH', floor: null, animated: false });
+    const direct = await badgeYs();
+    await expectOk('showCampus', { animated: false });
+    await expectOk('configure', { colorScheme: 'dark' }); // back to the whole campus, where GH sits at the left edge
+    await expectOk('configure', { colorScheme: 'light' });
+    await page.waitForTimeout(500);
+    const gh = await frame.locator('.label.building, .label.selected-building').evaluateAll(els => {
+      const el = els.find(e => e.textContent === '光華館');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    if (!gh) failures.push('no 光華館 label on the campus');
+    else {
+      // The same path as a tap or a zoom into it (enterBuildingFromCampus), with its flight from the edge.
+      await expectOk('showBuilding', { building: 'GH', floor: null, animated: true });
+      await page.waitForTimeout(1500);
+      const last = (await events()).filter(e => e.type === 'view').at(-1);
+      if (last?.building !== 'GH' || last?.level !== 'building') failures.push(`entering GH from the campus ended at ${JSON.stringify(last)}`);
+      await fixShot('gh-entered-from-campus-edge');
+      const entered = await badgeYs();
+      console.log('GH on the campus at', JSON.stringify(gh), '; direct vs entered', JSON.stringify({ direct, entered }));
+      if (gh.x > 120) failures.push(`光華館 is not at the campus edge (x ${gh.x}): the check proves nothing`);
+      const k = Object.keys(direct)[0];
+      if (!entered[k] || Math.abs(entered[k].x - direct[k].x) > 2) failures.push(`GH entered from the campus edge is framed differently: ${JSON.stringify({ direct, entered })}`);
+    }
+    // A panel collapsing (bottom inset 320 → 80): refit re-centres the overview on the floor that was in the middle,
+    // and a single floor in the new visible area.
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 320, left: 0 } });
+    await expectOk('showBuilding', { building: 'CB', scrollTo: '4F', animated: false });
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 80, left: 0 } });
+    await expectOk('refit', { animated: false });
+    await page.waitForTimeout(600);
+    await fixShot('cb-overview-refit-bottom80');
+    const after = await badgeYs();
+    console.log('CB 4F after refit (visible centre', (H - 80) / 2, ')', JSON.stringify(after['4F']));
+    // A stack that now fits is centred as a whole; one that does not keeps 4F in the middle.
+    const ys = Object.values(after).map(b => b.y);
+    const fits = ys.length && Math.min(...ys) >= 0 && Math.max(...ys) <= H - 80;
+    const got = fits ? (Math.min(...ys) + Math.max(...ys)) / 2 : after['4F']?.y;
+    console.log('CB after refit', fits ? 'fits: stack centre' : 'scrolls: 4F', got);
+    if (got == null || Math.abs(got - (H - 80) / 2) > 40) failures.push(`refit overview: ${fits ? 'stack' : '4F'} centred at ${got}, visible centre ${(H - 80) / 2}`);
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 320, left: 0 } });
+    await expectOk('showBuilding', { building: 'A3T', floor: '4F', animated: false });
+    await expectOk('configure', { insets: { top: 0, right: R, bottom: 80, left: 0 } });
+    await expectOk('refit', { animated: false });
+    await page.waitForTimeout(600);
+    await fixShot('a3t-4f-refit-bottom80');
+    const rooms4 = await frame.locator('.label').evaluateAll(els => els
+      .filter(e => /^\d{3}/.test(e.textContent) && getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5)
+      .map(e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+    const cy = rooms4.length ? (Math.min(...rooms4.map(p => p[1])) + Math.max(...rooms4.map(p => p[1]))) / 2 : null;
+    console.log('A3T 4F rooms centre after refit', cy, 'visible centre', (H - 80) / 2, 'in frame', await edgesClear('A3T 4F after refit', 80));
+    if (cy === null || Math.abs(cy - (H - 80) / 2) > 60) failures.push(`refit floor: rooms centred at ${cy}, visible centre ${(H - 80) / 2}`);
+    await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
+  }
 
   // A timetable right after an un-animated showBuilding / focusRoom: with only CB 4F's rooms, the set of floors
   // with rooms changes, the building is rebuilt and 4F moves in the layout; the camera must follow it.
@@ -235,7 +413,8 @@ try {
 
   // The app's map area (402×430): facility icons show in the default single-floor framing, no zooming needed.
   await setFrame(402, 430);
-  await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
+  // The app's insets there: its floor list covers the right 64 pt (CB 4F's whole-floor framing is then ~2.5 px/m).
+  await expectOk('configure', { insets: { top: 0, right: 64, bottom: 0, left: 0 } });
   for (const [bld, fl] of [['CB', '4F'], ['GH', '1F']]) {
     await expectOk('showBuilding', { building: bld, floor: fl, animated: false });
     await shot(`7-app-402x430-${bld}-${fl}`);
@@ -243,6 +422,13 @@ try {
     console.log(`facility icons at 402x430 default ${bld} ${fl}: ${n}`);
     if (n < 4) failures.push(`402x430 ${bld} ${fl}: only ${n} facility icons in the default framing`);
   }
+  // facilityStyle 'muted' is a page style (no rebuild); the engine publishes the relative zoom for it.
+  await expectOk('configure', { facilityStyle: 'muted' });
+  const mutedState = await frame.locator('html').evaluate(h => ({ cls: h.className, zoom: getComputedStyle(h.querySelector('.indoor-map')).getPropertyValue('--im-zoom') }));
+  console.log('muted', JSON.stringify(mutedState));
+  if (!/fac-muted/.test(mutedState.cls) || !mutedState.zoom) failures.push(`facilityStyle muted not applied: ${JSON.stringify(mutedState)}`);
+  await shot('8-app-402x430-GH-1F-muted');
+  await expectOk('configure', { facilityStyle: 'full', insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await setFrame(390, 844);
   await expectOk('configure', { insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await expectOk('setSelection', { room: null });
@@ -308,6 +494,89 @@ try {
     if (imgs) failures.push(`${imgs} <img> element(s) in the page`);
     for (const want of [`簡${P}`, `En${P}`, `1${P}`]) if (!literal.includes(want)) failures.push(`label "${want}" not shown literally`);
     await p2.close();
+  }
+
+  // The app's map (402×430, right 64 for its floor list, bottom half under the panel), empty-room mode (muted):
+  // a single floor is framed on its own spaces, every facility icon shows at 80 % size, full size zoomed in.
+  {
+    const W = 402, H = 430, R = 64, BOT = 215;
+    const p3 = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 3 });
+    p3.on('pageerror', e => failures.push(`app-size page error: ${e.message}`));
+    await p3.goto(`${base}/embed/index.html?debug`);
+    await p3.waitForFunction(() => window.ntutboxMap && window.__indoorDebug, null, { timeout: 20000 });
+    await p3.addStyleTag({ content: '.indoor-map-debug{display:none!important}' });
+    await p3.evaluate(([r, b]) => window.ntutboxMap.configure({ colorScheme: 'light', locale: 'zh-Hant', facilityStyle: 'muted', insets: { top: 0, right: r, bottom: b, left: 0 } }), [R, BOT]);
+    const measure = () => p3.evaluate(([b, f]) => {
+      const { layer, camera } = window.__indoorDebug;
+      const root = document.querySelector('.indoor-map'), w = root.clientWidth, h = root.clientHeight;
+      const box = layer.floorSpacesBox(b, f);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let i = 0; i < 8; i++) {
+        const v = box.min.clone().set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(camera);
+        const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
+        x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+      }
+      const icons = [...document.querySelectorAll('.label.fac')].filter(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5);
+      return { pxm: h / ((camera.top - camera.bottom) / camera.zoom), rect: [x0, y0, x1, y1].map(Math.round), icons: icons.length, scale: icons[0] ? getComputedStyle(icons[0]).scale : null };
+    }, ['CB', '4F']);
+    await p3.evaluate(() => window.ntutboxMap.showBuilding({ building: 'CB', floor: '4F', animated: false }));
+    await p3.waitForTimeout(1500);
+    const std = await measure();
+    await p3.screenshot({ path: join(outDir, '9-app-402x430-CB-4F-muted-standard.png') });
+    for (let i = 0; i < 3; i++) { await p3.evaluate(() => document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: -160, clientX: 169, clientY: 107, bubbles: true, cancelable: true }))); await p3.waitForTimeout(80); }
+    await p3.waitForTimeout(1500);
+    const zoomed = await measure();
+    await p3.screenshot({ path: join(outDir, '9-app-402x430-CB-4F-muted-zoomed.png') });
+    console.log('CB 4F at 402x430 (right 64, bottom 215)', JSON.stringify({ std, zoomed }));
+    const [x0, y0, x1, y1] = std.rect, aw = W - R, ah = H - BOT;
+    if (x0 < 0 || y0 < 0 || x1 > aw || y1 > ah) failures.push(`CB 4F spaces not inside the visible area: ${std.rect} (visible ${aw}×${ah})`);
+    if ((x1 - x0) < .8 * aw && (y1 - y0) < .8 * ah) failures.push(`CB 4F spaces fill only ${Math.round(x1 - x0)}×${Math.round(y1 - y0)} of ${aw}×${ah}`);
+    if (std.icons < 6) failures.push(`CB 4F standard framing: ${std.icons} facility icons`);
+    if (Math.abs(parseFloat(std.scale) - .8) > .02) failures.push(`muted icons at the standard framing are scale ${std.scale}, not 0.8`);
+    if (Math.abs(parseFloat(zoomed.scale) - 1) > .02) failures.push(`muted icons zoomed in are scale ${zoomed.scale}, not 1`);
+
+    // Zooming in never hides a shown label and shows it again (GB 1F: the lift beside 103B used to blink out).
+    await p3.evaluate(() => window.ntutboxMap.showBuilding({ building: 'GB', floor: '1F', animated: false }));
+    await p3.waitForTimeout(1500);
+    const lift = await p3.$$eval('.label.fac-elevator', els => {
+      const el = els.find(e => getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    const trace = [];
+    if (!lift) failures.push('GB 1F: no lift icon at the standard framing');
+    else {
+      for (let i = 0; i < 14; i++) {
+        await p3.evaluate(([x, y]) => document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: -40, clientX: x, clientY: y, bubbles: true, cancelable: true })), [lift.x, lift.y]);
+        await p3.waitForTimeout(300);
+        trace.push(await p3.evaluate(([x, y]) => {
+          const zoom = getComputedStyle(document.querySelector('.indoor-map')).getPropertyValue('--im-zoom');
+          const near = [...document.querySelectorAll('.label.fac-elevator')].map(e => ({ e, r: e.getBoundingClientRect() }))
+            .sort((a, b) => Math.hypot(a.r.x + a.r.width / 2 - x, a.r.y + a.r.height / 2 - y) - Math.hypot(b.r.x + b.r.width / 2 - x, b.r.y + b.r.height / 2 - y))[0];
+          const cs = getComputedStyle(near.e);
+          return [zoom, cs.visibility !== 'hidden' && Number(cs.opacity) > .5 ? 1 : 0];
+        }, [lift.x, lift.y]));
+      }
+      console.log('GB 1F lift while zooming in', JSON.stringify(trace));
+      const v = trace.map(t => t[1]);
+      if (v.some((x, i) => i > 0 && x === 1 && v.slice(0, i).includes(0)) || v[0] === 0) failures.push(`GB 1F lift flickers while zooming: ${JSON.stringify(trace)}`);
+    }
+
+    // Empty-room mode: free / soon room numbers first, shrunk before hidden (CB 4F: 428 and 429 side by side).
+    const { parsePeriods, slotAt, buildOccupancy } = await import('../../dev/course-occupancy.js');
+    const periods = parsePeriods(JSON.parse(await readFile(new URL('../../dev/fixtures/periods-115-1.json', import.meta.url), 'utf8')));
+    const termRooms = JSON.parse(await readFile(new URL('../../dev/fixtures/rooms-115-1.json', import.meta.url), 'utf8'));
+    const occ = Object.fromEntries([...buildOccupancy(termRooms, periods, slotAt(periods, 3, '3')).map].map(([k, r]) => [k, r.status]));
+    await p3.evaluate(r => window.ntutboxMap.setOccupancy({ rooms: r }), occ);
+    await p3.evaluate(() => window.ntutboxMap.showBuilding({ building: 'CB', floor: '4F', animated: false }));
+    await p3.waitForTimeout(1500);
+    await p3.screenshot({ path: join(outDir, '9-app-402x430-CB-4F-occupancy.png') });
+    const nums = await p3.$$eval('.label', els => Object.fromEntries(els.filter(e => /^42[89]$/.test(e.textContent))
+      .map(e => [e.textContent, { shown: getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > .5, scale: e.style.scale || '1', kind: e.className }])));
+    console.log('CB 4F 428/429', JSON.stringify(nums), 'statuses', occ['CB/4F/428'], occ['CB/4F/429']);
+    for (const n of ['428', '429']) if (!nums[n]?.shown) failures.push(`CB 4F room ${n} is hidden at the standard framing: ${JSON.stringify(nums)}`);
+    await p3.close();
   }
 
   const all = await events();

@@ -133,7 +133,7 @@ export interface RoomInfo<O = OccupancyRecord> {
   occupancy: O | null;
 }
 
-export interface CampusFocus { buildingId: string; name: string; via: 'tap' | 'zoom' | 'return' }
+export interface CampusFocus { buildingId: string; name: string; via: 'tap' | 'zoom' | 'return' | 'host' }
 
 export type MapError =
   | { type: 'load-failed'; error: unknown }
@@ -165,6 +165,23 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   models?: ModelSource | null;
   /** false: no floor rail or compass, for a host with its own floor and heading controls. Default true. */
   chrome?: boolean;
+  /** 'vertical': the floor overview only pans up and down (zooming keeps it centred horizontally). Default 'both'. */
+  overviewPan?: 'both' | 'vertical';
+  /** 'width': the overview fills the width; a tall stack scrolls (with overviewPan 'vertical'), opening at setView's scrollTo (default 1F). Default 'contain'. */
+  overviewFit?: 'contain' | 'width';
+  /** px kept clear around the content in every fitted view, on top of the insets. Default 0. */
+  fitMargin?: number;
+  /** Single floor: zoom of the opening framing past "whole floor visible". null = the default 1.12; 1 = the whole floor. */
+  floorOverscan?: number | null;
+  /** Single floor framing: 'slab' (default, the floor slab, often the whole building footprint) or 'spaces' (the floor's own spaces). */
+  floorFit?: 'slab' | 'spaces';
+  /** Labels on screen keep their place against labels that just appeared (no hide-and-show flicker while zooming). Default false. */
+  stickyLabels?: boolean;
+  /** 'available-first': free / soon room numbers win over busy ones; a number that does not fit is tried at 80 % before it is hidden. Default 'default'. */
+  roomLabels?: 'default' | 'available-first';
+  /** Campus ground: 'plate' (default, a rectangle under the campus), 'shadow' (no ground, the buildings' shadows fall
+   *  on the page background), 'none'. */
+  ground?: 'plate' | 'shadow' | 'none';
   /** Draw the selected room (the layer's outline + tint). Default false: the course site shows a card instead. */
   showSelection?: boolean;
   /** Stage and campus white-model colours (hex), merged over the defaults: a dark theme. */
@@ -191,7 +208,7 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   /** Resolves once the first building is shown (or loading failed; see onError). */
   ready: Promise<void>;
   /** Resolves false when refused (destroyed, not started, or a flight in progress). */
-  setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean }): Promise<boolean>;
+  setView(view: { building?: string; view?: MapView; floor?: string | null; animate?: boolean; /** Overview (overviewFit 'width'): floor to open at. */ scrollTo?: string | null; /** view 'campus': 'campus' frames the whole campus, 'building' (default) lands on the building just left. */ campusFrame?: 'campus' | 'building' }): Promise<boolean>;
   /** key = "buildingId/floorId/classNumber". Resolves false if the room has no polygon or the call was refused. */
   selectRoom(key: string, options?: { animate?: boolean; /** Also pan the room to the middle of the visible area once landed. */ center?: boolean }): Promise<boolean>;
   setOccupancy(occupancy: Occupancy<O> | null): void;
@@ -199,9 +216,13 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   resetView(): void;
   /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
   resetHeading(options?: { animate?: boolean }): void;
+  /** Standard view of the current level for the current insets: campus whole, overview at its fit keeping the floor now in the middle (overviewFit 'width'), single floor whole and entrance down; a selected room stays in view. False if refused (flying, not started). */
+  refit(options?: { animate?: boolean }): Promise<boolean>;
   /** Host UI over the map changed size: re-read getInsets, keep the selected room visible. */
   refreshInsets(options?: { animate?: boolean }): void;
   clearSelection(): void;
+  /** Campus view: highlight a building as a tap does, or null to clear. False outside the campus view or for a building without indoor data. */
+  highlightBuilding(id: string | null): boolean;
   getView(): ViewInfo;
   destroy(): void;
 }
@@ -273,6 +294,9 @@ export interface SpaceLabelSpec {
   kind?: string;
   /** Fade in between these screen densities [from, to] (px per metre), e.g. to hide long names on small rooms until zoomed in. */
   fadeIn?: [number, number];
+  /** createIndoorMap only: fade in between these multiples of the view's standard framing density (zoom 1), e.g. [.7, .95]:
+   *  always shown at the standard framing, faded only when zoomed out past it. Overrides fadeIn. */
+  fadeInRelative?: [number, number];
   /** Where to put the label, in source coordinates (same frame as the geometry). Default: the space's centroid. */
   at?: [number, number];
 }
@@ -475,6 +499,8 @@ export interface IndoorLayer<O extends HasStatus = OccupancyRecord> {
   /** World boxes in the layout the presentation lands in (stack: the overview floors only). */
   buildingBox(buildingId: string): Box3 | null;
   floorBox(buildingId: string, floorId: string): Box3 | null;
+  /** The floor's own spaces, landed (the slab is often the whole building footprint). Falls back to floorBox. */
+  floorSpacesBox(buildingId: string, floorId: string): Box3 | null;
   roomBox(key: string): Box3 | null;
   /** Bottom to top. */
   floors(buildingId: string): FloorStats[];

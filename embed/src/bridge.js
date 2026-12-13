@@ -12,6 +12,8 @@ const STATUSES = new Set(['free', 'soon', 'busy', 'unknown']);
 const SCHEMES = ['light', 'dark'];
 const LOCALES = ['zh-Hant', 'zh-Hans', 'en'];
 const INSET_SIDES = ['top', 'right', 'bottom', 'left'];
+const FLOOR_BADGES = ['counts', 'name'];
+const FACILITY_STYLES = ['full', 'muted'];
 // "building/floor/number"; occupancy-only rooms the GIS cannot place use "building/floor/?code".
 const ROOM_KEY = /^[^/\s]+\/[^/\s]+\/[^/\s]+$/;
 
@@ -44,6 +46,14 @@ export function normalizeConfig(args, base) {
   if (args.locale !== undefined) {
     if (!LOCALES.includes(args.locale)) fail(`locale must be one of ${LOCALES.join(', ')}`);
     out.locale = args.locale;
+  }
+  if (args.facilityStyle !== undefined) {
+    if (!FACILITY_STYLES.includes(args.facilityStyle)) fail(`facilityStyle must be one of ${FACILITY_STYLES.join(', ')}`);
+    out.facilityStyle = args.facilityStyle;
+  }
+  if (args.floorBadge !== undefined) {
+    if (!FLOOR_BADGES.includes(args.floorBadge)) fail(`floorBadge must be one of ${FLOOR_BADGES.join(', ')}`);
+    out.floorBadge = args.floorBadge;
   }
   if (args.insets !== undefined) {
     if (!isObject(args.insets)) fail('insets must be an object');
@@ -287,11 +297,11 @@ export function createBridge(deps) {
 
   const applyConfig = guard(async () => {
     if (!map) return result(true);
-    if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale) {
+    if (mountedConfig.colorScheme === config.colorScheme && mountedConfig.locale === config.locale && mountedConfig.floorBadge === config.floorBadge) {
       map.refreshInsets();
       return result(true);
     }
-    // Colours and label text are fixed when the engine is built: rebuild it where it was.
+    // Colours and label text (badges too) are fixed when the engine is built: rebuild it where it was.
     const v = map.getView();
     const restore = { building: v.building, view: v.view, floor: v.floor, room: selectedRoom };
     quiet = true;
@@ -320,13 +330,25 @@ export function createBridge(deps) {
       } catch (err) {
         return Promise.reject(err);
       }
+      deps.onConfig?.(config); // page-level styling (facilityStyle) needs no rebuild
       return applyConfig();
     },
 
+    // frame 'campus': the whole campus (a "back to campus" button); 'building' (default): land on the building just
+    // left, as zooming out of it does.
     showCampus: guard(async args => {
       const animate = bool(args.animated, 'animated', true);
+      if (args.frame !== undefined && args.frame !== 'campus' && args.frame !== 'building') fail('frame must be "campus" or "building"');
       if (!(await ensureMap())) return result(false, 'not-loaded');
-      return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate }))));
+      const extra = args.frame === 'campus' ? { campusFrame: 'campus' } : {};
+      return result(...okOrCode(await retry(() => map.setView({ view: 'campus', animate, ...extra }))));
+    }),
+
+    // The standard view of the current level for the current insets (call after a panel changed size).
+    refit: guard(async args => {
+      const animate = bool(args.animated, 'animated', true);
+      if (!(await ensureMap())) return result(false, 'not-loaded');
+      return result(...okOrCode(await retry(() => map.refit({ animate }))));
     }),
 
     // Back to entrance-down (floor) / north-up (campus). A view event with rotated:false follows once it lands.
@@ -342,12 +364,15 @@ export function createBridge(deps) {
       const animate = bool(args.animated, 'animated', true);
       if (typeof args.building !== 'string' || !args.building) fail('building must be a string');
       if (args.floor !== undefined && args.floor !== null && typeof args.floor !== 'string') fail('floor must be a string or null');
+      if (args.scrollTo !== undefined && args.scrollTo !== null && typeof args.scrollTo !== 'string') fail('scrollTo must be a floor id or null');
       if (!(await ensureMap())) return result(false, 'not-loaded');
       const floors = floorsOf(args.building);
       if (!floors) return result(false, 'unknown-building');
       const floor = args.floor ?? null;
       if (floor && !floors.includes(floor)) return result(false, 'unknown-floor');
-      return result(...okOrCode(await retry(() => map.setView({ building: args.building, view: floor ? 'floor' : 'overview', floor, animate }))));
+      const scrollTo = floor ? null : args.scrollTo ?? null;
+      if (scrollTo && !floors.includes(scrollTo)) return result(false, 'unknown-floor');
+      return result(...okOrCode(await retry(() => map.setView({ building: args.building, view: floor ? 'floor' : 'overview', floor, animate, ...(scrollTo ? { scrollTo } : {}) }))));
     }),
 
     focusRoom: guard(async args => {
@@ -378,21 +403,46 @@ export function createBridge(deps) {
       return result(true);
     }),
 
+    // { room } (a room key) or { place } (a place id: building "A3T" or room "A3T/4F/402"; floors are not
+    // selectable). null clears the selection, room or building. A room is selected only on the floor being shown, a
+    // building only on the campus view (highlighted as a tap does). Not echoed as select.
     setSelection: guard(async args => {
-      if (args.room !== null && (typeof args.room !== 'string' || !ROOM_KEY.test(args.room))) fail('room must be "building/floor/number" or null');
+      const hasRoom = 'room' in args, hasPlace = 'place' in args;
+      if (hasRoom === hasPlace) fail('give either room or place');
+      let room, building;
+      if (hasRoom) {
+        if (args.room !== null && (typeof args.room !== 'string' || !ROOM_KEY.test(args.room))) fail('room must be "building/floor/number" or null');
+        room = args.room;
+      } else {
+        const p = args.place;
+        if (p !== null && (typeof p !== 'string' || !p || /\s/.test(p))) fail('place must be a place id or null');
+        if (p === null) room = null;
+        else if (!p.includes('/')) building = p;
+        else if (ROOM_KEY.test(p)) room = p;
+        else return result(false, 'unsupported-place');
+      }
       if (!map) return result(false, 'not-loaded');
-      if (args.room === null) {
+      const v = map.getView();
+      if (room === null) {
         if (selectedRoom !== null) expectedSelect = null;
         map.clearSelection();
         selectedRoom = null;
+        if (focusedBuilding !== null && v.view === 'campus') { focusedBuilding = null; map.highlightBuilding(null); }
+        return result(true);
+      }
+      if (building !== undefined) {
+        if (!floorsOf(building)) return result(false, 'unknown-building');
+        if (v.view !== 'campus') return result(false, 'not-visible');
+        const previous = focusedBuilding;
+        focusedBuilding = building; // the engine's onCampusFocus for it is then not a tap
+        if (!map.highlightBuilding(building)) { focusedBuilding = previous; return result(false, 'unknown-building'); }
         return result(true);
       }
       // Only highlights a room on the floor being shown; focusRoom is the one that moves the map.
-      const [building, floor] = args.room.split('/');
-      const v = map.getView();
-      if (v.view !== 'floor' || v.building !== building || v.floor !== floor) return result(false, 'not-visible');
-      expectedSelect = args.room;
-      const ok = await map.selectRoom(args.room, { animate: false });
+      const [b, floor] = room.split('/');
+      if (v.view !== 'floor' || v.building !== b || v.floor !== floor) return result(false, 'not-visible');
+      expectedSelect = room;
+      const ok = await map.selectRoom(room, { animate: false });
       if (!ok) { expectedSelect = undefined; return result(false, 'unknown-room'); }
       return result(true);
     }),

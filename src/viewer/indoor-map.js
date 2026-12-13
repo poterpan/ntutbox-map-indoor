@@ -33,6 +33,17 @@ const opts = {
   getInsets: null,         // () => { top, right, bottom, left } px covered by host UI over the canvas
   models: null,            // campusModelSource(): 3D building models replacing the white model where available
   chrome: true,            // false: no floor rail or compass (a host that has its own floor and heading controls)
+  overviewPan: 'both',     // 'vertical': the floor overview only scrolls up and down (it is a list of floors)
+  overviewFit: 'contain',  // 'width': the floor overview fills the width; a tall stack runs past the view and scrolls
+                           // (with overviewPan 'vertical'), starting at setView's scrollTo floor (default 1F)
+  fitMargin: 0,            // px kept clear around the content in every fitted view, on top of the insets
+  stickyLabels: false,     // labels on screen keep their place against newly appearing ones (no flicker while zooming)
+  roomLabels: 'default',   // 'available-first': free / soon room numbers before busy ones; a number that does not fit
+                           // is shown at 80 % before it is hidden (empty-room hosts)
+  floorFit: 'slab',        // single floor framing: 'slab' (the slab, often the building footprint) or 'spaces' (its own spaces)
+  floorOverscan: null,     // single floor: default framing zoom past "whole floor" (null = the preset's 1.12; 1 = whole floor)
+  ground: 'plate',         // campus ground: 'plate' (a rectangle under the campus), 'shadow' (only the shadows, on the
+                           // page background), 'none'
   showSelection: false,    // true: the selected room gets the layer's outline + tint (hosts without a room card on the map)
   colors: null,            // stage / campus white-model colours, merged over COLORS (a dark theme)
   palette: null,           // indoor palette, passed to the layer (IndoorPalette)
@@ -108,6 +119,7 @@ const overlay = createLabelOverlay(root, {
     return c;
   },
   onBadgeClick: l => { if (currentView === 'stacked') showFloor(l.floor); },
+  sticky: !!opts.stickyLabels,
   onBadgeHover: l => setStackHover(l ? l.floor : null),
 });
 
@@ -381,8 +393,21 @@ function present(mode, floor, animate) {
 
 // Every label drawn by the overlay: the layer's (room numbers, facilities, floor badges, skip markers),
 // then the campus building names.
+// Labels with fadeInRelative [a, b] fade in between a and b times the density of the view's standard framing
+// (zoom 1), whatever that framing is in px per metre.
+let lastZoomVar = null;
 function labelList() {
   const own = layer.labels();
+  const standard = Math.max(1, root.clientHeight) / Math.max(1e-6, viewState.orthoHeight);
+  const availableFirst = opts.roomLabels === 'available-first';
+  for (const l of own) {
+    if (l.fadeInRel) l.fadeIn = [l.fadeInRel[0] * standard, l.fadeInRel[1] * standard];
+    if (availableFirst && l.status) {
+      l.basePriority ??= l.priority;
+      l.priority = l.basePriority + (l.kind === 'free' || l.kind === 'soon' ? 1 : 0);
+      l.shrink = .8;
+    }
+  }
   if (!campusLabels.length) return own;
   const out = own.slice();
   for (const l of campusLabels) {
@@ -414,9 +439,18 @@ function badgeWidth() {
 
 // Keep the shadow-casting light (and its shadow frustum) centred on what is being looked at.
 // `y`: height of the shadow focus. The light comes from the south-east, high up.
-function aimSun(center, y = 0) {
+// `half`: half-size of the shadow frustum (m); the default covers one building, the campus needs more.
+const SHADOW_HALF = 130;
+function aimSun(center, y = 0, half = SHADOW_HALF) {
   sun.target.position.set(center.x, y, center.z);
   sun.position.set(center.x + 45, y + 80, center.z + 35);
+  const cam = sun.shadow.camera;
+  if (cam.right !== half) {
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.far = Math.max(300, 100 + 2 * half);
+    cam.updateProjectionMatrix();
+  }
 }
 
 function showOverview({ animate = true } = {}) {
@@ -429,7 +463,50 @@ function showOverview({ animate = true } = {}) {
   const box = layer.buildingBox(buildingId);
   aimSun(box.getCenter(new THREE.Vector3()), 0);
   updateChrome();
-  goToPose(computeFit(box, 'stacked', { leftExtra: badgeWidth() + 4 }), animate, { locked: animate });
+  goToPose(overviewPose(), animate, { locked: animate });
+}
+
+// What a single floor is framed on: its slab, or (floorFit 'spaces') only its spaces, so a floor much smaller than
+// the building footprint (CB's upper floors) fills the view.
+function floorFitBox(floorId) {
+  return (opts.floorFit === 'spaces' ? layer.floorSpacesBox(buildingId, floorId) : null) || layer.floorBox(buildingId, floorId);
+}
+
+// Overview framing. 'width' fit: a tall stack runs past the view; it opens scrolled to `overviewScrollTo` (setView's
+// scrollTo, else 1F, else the lowest overview floor), clamped so no empty space shows past either end.
+let overviewScrollTo = null;
+function overviewPose() {
+  const box = layer.buildingBox(buildingId);
+  const pose = computeFit(box, 'stacked', { leftExtra: badgeWidth() + 4 });
+  if (opts.overviewFit !== 'width') return pose;
+  const ids = overviewFloorIds();
+  const floor = ids.includes(overviewScrollTo) ? overviewScrollTo : ids.includes('1F') ? '1F' : ids[0];
+  const fb = floor && layer.floorBox(buildingId, floor);
+  poseCamera(fitCamera, pose);
+  fitCamera.updateMatrixWorld();
+  const up = new THREE.Vector3().setFromMatrixColumn(fitCamera.matrixWorld, 1);
+  if (fb) pose.target.addScaledVector(up, fb.getCenter(new THREE.Vector3()).dot(up) - box.getCenter(new THREE.Vector3()).dot(up));
+  const t = clampVertical(pose.target.dot(up), box, up, pose.orthoHeight / (pose.zoom ?? 1), pose.target.dot(up));
+  pose.target.addScaledVector(up, t - pose.target.dot(up));
+  return pose;
+}
+
+// Vertical scroll range of the overview (camera-up coordinate of the target): the lowest floor can come up to the
+// bottom of the visible area (above insets.bottom), the highest down to its top (below insets.top). When the stack
+// fits, `fallback` (the fitted position).
+function clampVertical(t, box, up, viewH, fallback) {
+  let t0 = Infinity, t1 = -Infinity;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < 8; i++) {
+    v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+    const d = v.dot(up);
+    t0 = Math.min(t0, d); t1 = Math.max(t1, d);
+  }
+  const inset = cachedInsets || safeInsets(), margin = Math.max(0, Number(opts.fitMargin) || 0);
+  const wpp = viewH / Math.max(1, root.clientHeight);
+  const lo = t0 + viewH / 2 - (inset.bottom + margin) * wpp;
+  const hi = t1 - viewH / 2 + (inset.top + margin) * wpp;
+  return lo > hi ? fallback : THREE.MathUtils.clamp(t, lo, hi);
 }
 
 function showFloor(floorId, { animate = true } = {}) {
@@ -443,7 +520,7 @@ function showFloor(floorId, { animate = true } = {}) {
   const box = layer.floorBox(buildingId, floorId);
   aimSun(box.getCenter(new THREE.Vector3()), focusY);
   updateChrome();
-  goToPose(computeFit(box, 'floor3d'), animate, { locked: animate });
+  goToPose(computeFit(floorFitBox(floorId), 'floor3d'), animate, { locked: animate });
 }
 
 function relayoutFloorKeepingCamera(floorId) {
@@ -453,7 +530,7 @@ function relayoutFloorKeepingCamera(floorId) {
   const box = layer.floorBox(buildingId, floorId);
   aimSun(box.getCenter(new THREE.Vector3()), focusY);
   updateChrome();
-  const fit = computeFit(box, 'floor3d');
+  const fit = computeFit(floorFitBox(floorId), 'floor3d');
   goToPose(fit, false); // new canonical pose (fittedPose)
   if (!before) return;
   viewState.target.copy(cur.target).add(fit.target.clone().sub(before));
@@ -597,17 +674,37 @@ function campusClickTargets() {
   return campusGroup.children.filter(m => m.userData.building);
 }
 
+const SHADOW_GROUND_OPACITY = .2;
+// The campus as framed and lit: every campus object except a shadow-only ground (it is endless on purpose).
+function campusFrameBox() {
+  const box = new THREE.Box3();
+  for (const o of campusGroup.children) if (!o.userData.shadowGround) box.expandByObject(o);
+  return box;
+}
+
 function buildCampus() {
   const main = campusFeatures();
   main.forEach(f => createCampusBuilding(f));
   const [x0, z0] = project([campusBounds.minLon, campusBounds.minLat]);
   const [x1, z1] = project([campusBounds.maxLon, campusBounds.maxLat]);
-  const groundMat = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, transparent: true });
-  campusMats.push({ m: groundMat, base: 1, kind: 'ground' });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(x1 - x0) + 35, Math.abs(z1 - z0) + 35).rotateX(-Math.PI / 2), groundMat);
-  ground.position.set((x0 + x1) / 2, -.08, (z0 + z1) / 2);
-  ground.receiveShadow = true;
-  campusGroup.add(ground);
+  if (opts.ground === 'plate') {
+    const groundMat = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, transparent: true });
+    campusMats.push({ m: groundMat, base: 1, kind: 'ground' });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(x1 - x0) + 35, Math.abs(z1 - z0) + 35).rotateX(-Math.PI / 2), groundMat);
+    ground.position.set((x0 + x1) / 2, -.08, (z0 + z1) / 2);
+    ground.receiveShadow = true;
+    campusGroup.add(ground);
+  } else if (opts.ground === 'shadow') {
+    // Only the shadows: a plane far larger than any campus view that draws nothing but shadow, so they fall on the
+    // page background itself (light or dark). Left out of the campus framing (campusFrameBox).
+    const shadowMat = new THREE.ShadowMaterial({ opacity: SHADOW_GROUND_OPACITY, transparent: true, depthWrite: false });
+    campusMats.push({ m: shadowMat, base: SHADOW_GROUND_OPACITY, kind: 'ground' });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2), shadowMat);
+    ground.position.set((x0 + x1) / 2, -.08, (z0 + z1) / 2);
+    ground.receiveShadow = true;
+    ground.userData.shadowGround = true;
+    campusGroup.add(ground);
+  }
   campusBuilt = true;
   campusBox = null;
   lastCampusBlend = null;
@@ -864,8 +961,10 @@ function showCampus({ animate = true, land = 'building' } = {}) {
   hoverFloor = null;
   endGesture(true);
   hideRoomSheet();
-  const box = new THREE.Box3().setFromObject(campusGroup);
-  aimSun(box.getCenter(new THREE.Vector3()), 0);
+  const box = campusFrameBox();
+  // A plate stops at the campus edge anyway; shadows on the page background must reach every building.
+  const size = box.getSize(new THREE.Vector3());
+  aimSun(box.getCenter(new THREE.Vector3()), 0, opts.ground === 'shadow' ? Math.max(SHADOW_HALF, Math.hypot(size.x, size.z) / 2 + 20) : SHADOW_HALF);
   present(null, null, animate);
   clickTargets = campusClickTargets();
   updateChrome();
@@ -934,6 +1033,8 @@ function computeFit(box, mode, { leftExtra = 0 } = {}) {
   const W = Math.max(1, root.clientWidth), H = Math.max(1, root.clientHeight);
   const inset = safeInsets();
   inset.left += leftExtra;
+  const margin = Math.max(0, Number(opts.fitMargin) || 0);
+  for (const k of ['top', 'right', 'bottom', 'left']) inset[k] += margin;
   const aw = Math.max(80, W - inset.left - inset.right), ah = Math.max(80, H - inset.top - inset.bottom);
   const pose = {
     target: box.getCenter(new THREE.Vector3()),
@@ -957,8 +1058,9 @@ function computeFit(box, mode, { leftExtra = 0 } = {}) {
     min.min(p); max.max(p);
   }
   const w = Math.max(1, max.x - min.x), h = Math.max(1, max.y - min.y);
-  const containPx = Math.min(aw / w, ah / h) * (1 - preset.pad * 2);
-  const overscan = preset.overscan || 1;
+  const widthFit = mode === 'stacked' && opts.overviewFit === 'width';
+  const containPx = (widthFit ? aw / w : Math.min(aw / w, ah / h)) * (1 - preset.pad * 2);
+  const overscan = (mode === 'floor3d' && opts.floorOverscan != null ? Number(opts.floorOverscan) : preset.overscan) || 1;
   const pxPerUnit = containPx * overscan;
   pose.orthoHeight = H / pxPerUnit;
   pose.containZoom = 1 / overscan; // zoom at which the whole content fits again
@@ -1044,9 +1146,9 @@ function stepTween(now) {
 // Re-frame the current view (reset button, resize) without changing what is shown.
 function fitCurrent(animate) {
   if (currentView !== 'campus' && !layer.isLoaded(buildingId)) return; // still loading: start() frames it
-  if (currentView === 'campus') goToPose(computeFit(new THREE.Box3().setFromObject(campusGroup), 'campus'), animate);
-  else if (currentView === 'stacked') goToPose(computeFit(layer.buildingBox(buildingId), 'stacked', { leftExtra: badgeWidth() + 4 }), animate);
-  else goToPose(computeFit(layer.floorBox(buildingId, focusFloor), 'floor3d'), animate);
+  if (currentView === 'campus') goToPose(computeFit(campusFrameBox(), 'campus'), animate);
+  else if (currentView === 'stacked') goToPose(overviewPose(), animate);
+  else goToPose(computeFit(floorFitBox(focusFloor), 'floor3d'), animate);
 }
 
 // Point on the horizontal plane at height y under a screen position (orthographic, so always defined).
@@ -1073,7 +1175,7 @@ function isNavigableView() {
 // Keep the content reachable: the view centre may not leave the floor's footprint / the campus.
 function clampTarget() {
   if (currentView !== 'campus' && !focusFloor) return;
-  const box = currentView === 'campus' ? (campusBox ??= new THREE.Box3().setFromObject(campusGroup)) : layer.floorBox(buildingId, focusFloor);
+  const box = currentView === 'campus' ? (campusBox ??= campusFrameBox()) : layer.floorBox(buildingId, focusFloor);
   if (!box) return;
   viewState.target.x = THREE.MathUtils.clamp(viewState.target.x, box.min.x, box.max.x);
   viewState.target.z = THREE.MathUtils.clamp(viewState.target.z, box.min.z, box.max.z);
@@ -1359,7 +1461,16 @@ function startPinch() {
 // After a gesture: undo any rubber-band and settle on a valid zoom.
 function settleZoom() {
   if (isFlying()) return;
-  if (currentView === 'stacked' && viewState.zoom < 1) fitCurrent(true);
+  if (currentView === 'stacked' && viewState.zoom < 1) {
+    if (opts.overviewPan !== 'vertical' || !fittedPose) { fitCurrent(true); return; }
+    // Back to zoom 1 where the user was scrolled, not to the opening floor.
+    cameraAxes();
+    const target = viewState.target.clone();
+    const t = clampVertical(target.dot(cameraUp), layer.buildingBox(buildingId), cameraUp, fittedPose.orthoHeight, fittedPose.target.dot(cameraUp));
+    target.addScaledVector(cameraUp, t - target.dot(cameraUp));
+    target.addScaledVector(cameraRight, fittedPose.target.dot(cameraRight) - target.dot(cameraRight));
+    goToPose({ ...fittedPose, target }, true);
+  }
   else if (currentView !== 'stacked' && isNavigableView() && viewState.zoom < navMinZoom()) {
     goToPose({ target: viewState.target.clone(), heading: viewState.heading, tilt: viewState.tilt, orthoHeight: viewState.orthoHeight, zoom: navMinZoom(), distance: viewState.distance }, true);
   }
@@ -1449,8 +1560,10 @@ function clampOverview() {
   const fs = fittedPose.target.dot(cameraRight), ft = fittedPose.target.dot(cameraUp);
   const sc = (s0 + s1) / 2, tc = (t0 + t1) / 2;
   const s = viewState.target.dot(cameraRight), t = viewState.target.dot(cameraUp);
-  const cs = THREE.MathUtils.clamp(s, Math.min(fs, sc - maxS), Math.max(fs, sc + maxS));
-  const ct = THREE.MathUtils.clamp(t, Math.min(ft, tc - maxT), Math.max(ft, tc + maxT));
+  const vertical = opts.overviewPan === 'vertical';
+  const cs = vertical ? fs : THREE.MathUtils.clamp(s, Math.min(fs, sc - maxS), Math.max(fs, sc + maxS));
+  // Vertical-only overviews scroll exactly between their ends, insets included (clampVertical).
+  const ct = vertical ? clampVertical(t, box, cameraUp, viewH, ft) : THREE.MathUtils.clamp(t, Math.min(ft, tc - maxT), Math.max(ft, tc + maxT));
   viewState.target.addScaledVector(cameraRight, cs - s).addScaledVector(cameraUp, ct - t);
 }
 
@@ -1678,6 +1791,9 @@ function animate(now = performance.now()) {
   if (currentView === 'campus') updateCampusCard();
   updateCompass();
   updateRotated();
+  // CSS can follow the zoom relative to the standard framing (1 = as fitted): --im-zoom on the root.
+  const zoomVar = viewState.zoom.toFixed(3);
+  if (zoomVar !== lastZoomVar) { lastZoomVar = zoomVar; root.style.setProperty('--im-zoom', zoomVar); }
   overlay.update(camera, labelList());
   renderer.render(scene, camera);
 }
@@ -1793,25 +1909,58 @@ const ready = start();
 
 const VIEW_IN = { campus: 'campus', overview: 'stacked', floor: 'floor3d' };
 
-async function setView({ building = buildingId, view, floor = null, animate = true } = {}) {
+async function setView({ building = buildingId, view, floor = null, animate = true, scrollTo = null, campusFrame = 'building' } = {}) {
   await ready;
   if (destroyed || isFlying() || !started) return false;
   const target = VIEW_IN[view] || (floor ? 'floor3d' : currentView === 'campus' ? 'stacked' : currentView);
+  if (target === 'stacked') overviewScrollTo = scrollTo;
   if (building !== buildingId) {
     if (!BUILDINGS[building]) return false;
     if (target === 'campus') {
       await switchBuilding(building, { view: 'keep' });
       if (destroyed) return false;
-      showCampus({ animate });
+      showCampus({ animate, land: campusFrame === 'campus' ? 'campus' : 'building' });
       return true;
     }
     if (currentView === 'campus' && target === 'stacked') { await enterBuildingFromCampus(building); return !destroyed; }
     await switchBuilding(building, { view: target === 'floor3d' ? 'floor3d' : 'stacked', floor });
     return !destroyed && buildingId === building;
   }
-  if (target === 'campus') { if (currentView !== 'campus') showCampus({ animate }); }
+  // campusFrame 'campus': the whole campus (a host's "back to campus"); 'building': land on the building just left.
+  if (target === 'campus') {
+    if (currentView !== 'campus') showCampus({ animate, land: campusFrame === 'campus' ? 'campus' : 'building' });
+    else if (campusFrame === 'campus') fitCurrent(animate);
+  }
   else if (target === 'floor3d') showFloor(floor && hasFloor(floor) ? floor : defaultFloorId(), { animate });
   else if (currentView !== 'stacked') showOverview({ animate });
+  else if (scrollTo) goToPose(overviewPose(), animate); // already on the overview: scroll to that floor
+  return true;
+}
+
+// Back to the standard view of the current level for the current insets (a host panel changed size): campus whole,
+// overview at full width keeping the floor now in the middle of the view there, single floor whole and entrance
+// down. A selected room is kept in view.
+async function refit({ animate = true } = {}) {
+  await ready;
+  if (destroyed || !started || isFlying()) return false;
+  cachedInsets = safeInsets();
+  if (currentView === 'stacked' && opts.overviewFit === 'width') {
+    cameraAxes();
+    const inset = cachedInsets, H = Math.max(1, root.clientHeight), wpp = worldPerPixel();
+    const midT = viewState.target.dot(cameraUp) - ((inset.top + (H - inset.top - inset.bottom) / 2) - H / 2) * wpp;
+    let best = null, bestD = Infinity;
+    for (const id of overviewFloorIds()) {
+      const d = Math.abs(layer.floorBox(buildingId, id).getCenter(new THREE.Vector3()).dot(cameraUp) - midT);
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    overviewScrollTo = best;
+  }
+  fitCurrent(animate);
+  if (selectedRoom && currentView === 'floor3d') {
+    const key = selectedRoom.key;
+    await new Promise(done => { const tick = () => (destroyed || !isFlying() && !tween ? done() : requestAnimationFrame(tick)); tick(); });
+    if (!destroyed && selectedRoom?.key === key) revealSelectedRoom(animate);
+  }
   return true;
 }
 
@@ -1854,6 +2003,8 @@ return {
   enterBuilding: id => enterBuildingFromCampus(id),
   /** Back to the canonical framing of the current view. */
   resetView: () => fitCurrent(true),
+  /** Standard view of the current level for the current insets (campus whole, overview keeping the floor in the middle, floor whole); keeps a selected room in view. */
+  refit,
   /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
   resetHeading: ({ animate = true } = {}) => { if (!destroyed && started && !isFlying()) resetHeading(animate); },
   /**
@@ -1862,6 +2013,17 @@ return {
    */
   refreshInsets: ({ animate = true } = {}) => refreshInsets({ animate }),
   clearSelection: () => hideRoomSheet(),
+  /**
+   * Campus view: highlight a building as a tap does (a second tap on it enters), or null to clear. Resolves false
+   * outside the campus view or for a building without indoor data. onCampusFocus reports it with via 'host'.
+   */
+  highlightBuilding: id => {
+    if (destroyed || !started || currentView !== 'campus') return false;
+    if (id == null) { setCampusFocus(null); return true; }
+    if (!campusBuildings.has(id)) return false;
+    setCampusFocus({ id, via: 'host' });
+    return true;
+  },
   getView: () => viewInfo(),
   destroy,
 };

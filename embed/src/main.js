@@ -37,6 +37,8 @@ const initialConfig = {
   colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   locale: localeFromLanguage(navigator.language),
   insets: { top: 0, right: 0, bottom: 0, left: 0 },
+  floorBadge: 'counts',
+  facilityStyle: 'full',
 };
 
 function applyDocument(config) {
@@ -44,6 +46,7 @@ function applyDocument(config) {
   root.classList.toggle('dark', config.colorScheme === 'dark');
   root.lang = config.locale;
   root.style.background = backgroundFor(config.colorScheme);
+  root.classList.toggle('fac-muted', config.facilityStyle === 'muted');
 }
 
 function optionsFor(config, data) {
@@ -53,10 +56,18 @@ function optionsFor(config, data) {
     buildings: localizeBuildings(data.buildings, config.locale),
     colors,
     palette,
-    badgeText: badgeText(config.locale, () => bridge.hasOccupancy),
+    badgeText: badgeText(config.locale, () => bridge.hasOccupancy, config.floorBadge),
     spaceLabel: createSpaceLabel(source.groups),
     entranceLabel: stringsFor(config.locale).entrance,
     chrome: false,
+    overviewPan: 'vertical', // the building overview is a list of floors: scroll it up and down only
+    overviewFit: 'width',    // at full width; a tall building scrolls (showBuilding scrollTo picks the opening floor)
+    fitMargin: 16,           // nothing touches the screen edge or the native panels
+    floorOverscan: 1,        // a single floor opens whole (the app's floor list covers the right edge)
+    floorFit: 'spaces',      // framed on the floor's own spaces; the building footprint is only background
+    stickyLabels: true,      // no label flickers out and back in while zooming
+    roomLabels: 'available-first', // free / soon room numbers first, shrunk to 80 % before hidden (no effect without a timetable but the shrink)
+    ground: (!IN_APP && new URLSearchParams(location.search).get('ground')) || 'shadow', // no rectangle under the campus; shadows fall on the page background (?ground= outside the app: comparisons)
     debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug
     showSelection: true,
   };
@@ -96,6 +107,7 @@ bridge = createBridge({
   post,
   versions,
   config,
+  onConfig: applyDocument,
   onDispose: () => {
     removeEventListener('error', onWindowError);
     removeEventListener('unhandledrejection', onRejection);

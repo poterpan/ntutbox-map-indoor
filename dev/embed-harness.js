@@ -44,7 +44,7 @@ function drawCover() {
 $('showCover').addEventListener('change', drawCover);
 
 const CALLS = {
-  configure: () => ['configure', { colorScheme: $('scheme').value, locale: $('locale').value, insets: insets() }],
+  configure: () => ['configure', { colorScheme: $('scheme').value, locale: $('locale').value, floorBadge: $('floorBadge').value, insets: insets() }],
   showCampus: () => ['showCampus', { animated: animated() }],
   showBuilding: () => ['showBuilding', { building: $('building').value.trim(), floor: $('floor').value.trim() || null, animated: animated() }],
   focusRoom: () => ['focusRoom', { room: $('room').value.trim(), animated: animated() }],
@@ -53,6 +53,7 @@ const CALLS = {
   clearOccupancy: () => ['setOccupancy', { rooms: null }],
   setSelection: () => ['setSelection', { room: $('room').value.trim() }],
   clearSelection: () => ['setSelection', { room: null }],
+  selectPlace: () => ['setSelection', { place: $('place').value.trim() }],
   dispose: () => ['dispose', undefined],
 };
 

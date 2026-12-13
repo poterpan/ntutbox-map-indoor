@@ -49,3 +49,7 @@ html.dark .indoor-map .label.fac { box-shadow: 0 1px 3px rgba(0,0,0,.5), 0 0 0 1
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%230a84ff'/%3E%3Ccircle cx='12.5' cy='5' r='2.2' fill='white'/%3E%3Cpath d='M12 8v6h4.5l2 4.5' fill='none' stroke='white' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M9.2 11.2a5.2 5.2 0 1 0 6.3 6.8' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") center / 10px 10px no-repeat; box-shadow: 0 0 0 1.5px #fff;
 }
 html.dark .indoor-map .label.fac.a11y::after { box-shadow: 0 0 0 1.5px #121316; }
+
+/* facilityStyle 'muted' (empty-room mode): icons at 80 % size at the standard framing (--im-zoom 1, set by the
+   engine), full size by 1.5× zoom. Colour and opacity unchanged: faded or grey icons read as disabled. */
+html.fac-muted .indoor-map .label.fac { scale: clamp(0.8, calc(0.8 + (var(--im-zoom, 1) - 1) * 0.4), 1); }

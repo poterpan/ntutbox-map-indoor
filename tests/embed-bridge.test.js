@@ -40,7 +40,14 @@ function fakeEngine({ refuse = 0 } = {}) {
       },
       setOccupancy: o => { calls.push(['setOccupancy', o]); if (state.selected) opts.onRoomSelect({ key: state.selected, buildingId: state.building }); },
       clearSelection: () => { calls.push(['clearSelection']); if (state.selected) { state.selected = null; opts.onRoomSelect(null); } },
+      highlightBuilding: id => {
+        calls.push(['highlightBuilding', id]);
+        if (state.view !== 'campus' || (id && !opts.buildings[id])) return false;
+        opts.onCampusFocus(id ? { buildingId: id, name: id, via: 'host' } : null);
+        return true;
+      },
       refreshInsets: () => calls.push(['refreshInsets']),
+      refit: async o => { calls.push(['refit', o]); return true; },
       resetHeading: o => { calls.push(['resetHeading', o]); state.rotated = false; opts.onViewChange(info()); },
       rotate: () => { state.rotated = true; opts.onViewChange(info()); }, // a two-finger twist
       getView: info,
@@ -268,4 +275,85 @@ test('rotation: view events carry rotated; resetHeading turns back (no-op when n
   assert.deepEqual(map().calls.at(-1), ['resetHeading', { animate: false }]);
   assert.deepEqual(posted.at(-1), { type: 'view', level: 'floor', building: 'A3T', floor: '2F', rotated: false });
   await assert.rejects(api.resetHeading({ animated: 1 }), BridgeArgumentError);
+});
+
+test('configure floorBadge: validated; switching it rebuilds like the locale does', async () => {
+  const { bridge, api, engine, optionsSeen } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.configure({ floorBadge: 'name' }), { ok: true });
+  assert.equal(engine.maps.length, 2);
+  assert.equal(optionsSeen.at(-1).floorBadge, 'name');
+  assert.deepEqual(await api.configure({ floorBadge: 'name' }), { ok: true });
+  assert.equal(engine.maps.length, 2, 'unchanged: no rebuild');
+  await assert.rejects(api.configure({ floorBadge: 'none' }), /floorBadge must be one of/);
+});
+
+test('setSelection place: a building is highlighted on the campus without a select echo; null clears it', async () => {
+  const { bridge, api, posted, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.setSelection({ place: 'CB' }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['highlightBuilding', 'CB']);
+  assert.equal(posted.filter(m => m.type === 'select').length, 0);
+  map().tapCampus('A3T'); // a tap afterwards still reports
+  assert.deepEqual(posted.at(-1), { type: 'select', room: null, building: 'A3T' });
+  assert.deepEqual(await api.setSelection({ place: null }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['highlightBuilding', null]);
+  assert.equal(posted.filter(m => m.type === 'select').length, 1);
+  assert.deepEqual(await api.setSelection({ place: 'ZZ' }), { ok: false, code: 'unknown-building' });
+  assert.deepEqual(await api.setSelection({ place: 'A3T/2F' }), { ok: false, code: 'unsupported-place' });
+  await api.showBuilding({ building: 'A3T' });
+  assert.deepEqual(await api.setSelection({ place: 'A3T' }), { ok: false, code: 'not-visible' });
+  await api.showBuilding({ building: 'A3T', floor: '2F' });
+  assert.deepEqual(await api.setSelection({ place: 'A3T/2F/201' }), { ok: true }, 'a room place works like room');
+  await assert.rejects(api.setSelection({ room: 'A3T/2F/201', place: 'A3T' }), /either room or place/);
+  await assert.rejects(api.setSelection({}), /either room or place/);
+});
+
+test('showBuilding scrollTo: passed to the engine for the overview, validated, ignored for a single floor', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.showBuilding({ building: 'CB', scrollTo: '4F', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'overview', floor: null, animate: false, scrollTo: '4F' }]);
+  assert.deepEqual(await api.showBuilding({ building: 'CB', scrollTo: '9F' }), { ok: false, code: 'unknown-floor' });
+  await assert.rejects(api.showBuilding({ building: 'CB', scrollTo: 4 }), /scrollTo must be/);
+  assert.deepEqual(await api.showBuilding({ building: 'CB', floor: '1F', scrollTo: '4F', animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { building: 'CB', view: 'floor', floor: '1F', animate: false }]);
+});
+
+test('showCampus frame: campus asks the engine for the whole campus; default lands on the building', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  await api.showBuilding({ building: 'CB' });
+  assert.deepEqual(await api.showCampus({ animated: false, frame: 'campus' }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['setView', { view: 'campus', animate: false, campusFrame: 'campus' }]);
+  await api.showBuilding({ building: 'CB' });
+  await api.showCampus({ animated: false });
+  assert.deepEqual(map().calls.at(-1), ['setView', { view: 'campus', animate: false }]);
+  await assert.rejects(api.showCampus({ frame: 'all' }), /frame must be/);
+});
+
+test('refit: passes animated to the engine', async () => {
+  const { bridge, api, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.refit({ animated: false }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['refit', { animate: false }]);
+  await assert.rejects(api.refit({ animated: 'no' }), /animated must be a boolean/);
+});
+
+test('configure facilityStyle: validated, applied to the page without a rebuild', async () => {
+  const seen = [];
+  const engine = fakeEngine();
+  const posted = [];
+  const bridge = createBridge({
+    container: {}, source: { load: async () => CAMPUS }, createMap: engine.createMap,
+    optionsFor: (config, data) => ({ buildings: data.buildings }), post: m => posted.push(m),
+    versions: { bundleVersion: '1.2.3', engineVersion: '0' },
+    config: { colorScheme: 'light', locale: 'zh-Hant', insets: { top: 0, right: 0, bottom: 0, left: 0 }, facilityStyle: 'full' },
+    frame: cb => setImmediate(cb), onConfig: c => seen.push(c.facilityStyle),
+  });
+  await bridge.start();
+  assert.deepEqual(await bridge.api.configure({ facilityStyle: 'muted' }), { ok: true });
+  assert.deepEqual(seen, ['muted']);
+  assert.equal(engine.maps.length, 1);
+  await assert.rejects(bridge.api.configure({ facilityStyle: 'loud' }), /facilityStyle must be one of/);
 });
