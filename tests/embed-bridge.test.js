@@ -40,6 +40,12 @@ function fakeEngine({ refuse = 0 } = {}) {
       },
       setOccupancy: o => { calls.push(['setOccupancy', o]); if (state.selected) opts.onRoomSelect({ key: state.selected, buildingId: state.building }); },
       clearSelection: () => { calls.push(['clearSelection']); if (state.selected) { state.selected = null; opts.onRoomSelect(null); } },
+      highlightBuilding: id => {
+        calls.push(['highlightBuilding', id]);
+        if (state.view !== 'campus' || (id && !opts.buildings[id])) return false;
+        opts.onCampusFocus(id ? { buildingId: id, name: id, via: 'host' } : null);
+        return true;
+      },
       refreshInsets: () => calls.push(['refreshInsets']),
       resetHeading: o => { calls.push(['resetHeading', o]); state.rotated = false; opts.onViewChange(info()); },
       rotate: () => { state.rotated = true; opts.onViewChange(info()); }, // a two-finger twist
@@ -279,4 +285,25 @@ test('configure floorBadge: validated; switching it rebuilds like the locale doe
   assert.deepEqual(await api.configure({ floorBadge: 'name' }), { ok: true });
   assert.equal(engine.maps.length, 2, 'unchanged: no rebuild');
   await assert.rejects(api.configure({ floorBadge: 'none' }), /floorBadge must be one of/);
+});
+
+test('setSelection place: a building is highlighted on the campus without a select echo; null clears it', async () => {
+  const { bridge, api, posted, map } = setup();
+  await bridge.start();
+  assert.deepEqual(await api.setSelection({ place: 'CB' }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['highlightBuilding', 'CB']);
+  assert.equal(posted.filter(m => m.type === 'select').length, 0);
+  map().tapCampus('A3T'); // a tap afterwards still reports
+  assert.deepEqual(posted.at(-1), { type: 'select', room: null, building: 'A3T' });
+  assert.deepEqual(await api.setSelection({ place: null }), { ok: true });
+  assert.deepEqual(map().calls.at(-1), ['highlightBuilding', null]);
+  assert.equal(posted.filter(m => m.type === 'select').length, 1);
+  assert.deepEqual(await api.setSelection({ place: 'ZZ' }), { ok: false, code: 'unknown-building' });
+  assert.deepEqual(await api.setSelection({ place: 'A3T/2F' }), { ok: false, code: 'unsupported-place' });
+  await api.showBuilding({ building: 'A3T' });
+  assert.deepEqual(await api.setSelection({ place: 'A3T' }), { ok: false, code: 'not-visible' });
+  await api.showBuilding({ building: 'A3T', floor: '2F' });
+  assert.deepEqual(await api.setSelection({ place: 'A3T/2F/201' }), { ok: true }, 'a room place works like room');
+  await assert.rejects(api.setSelection({ room: 'A3T/2F/201', place: 'A3T' }), /either room or place/);
+  await assert.rejects(api.setSelection({}), /either room or place/);
 });

@@ -53,6 +53,7 @@ const CALLS = {
   clearOccupancy: () => ['setOccupancy', { rooms: null }],
   setSelection: () => ['setSelection', { room: $('room').value.trim() }],
   clearSelection: () => ['setSelection', { room: null }],
+  selectPlace: () => ['setSelection', { place: $('place').value.trim() }],
   dispose: () => ['dispose', undefined],
 };
 

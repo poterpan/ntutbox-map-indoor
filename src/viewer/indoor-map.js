@@ -1896,6 +1896,17 @@ return {
    */
   refreshInsets: ({ animate = true } = {}) => refreshInsets({ animate }),
   clearSelection: () => hideRoomSheet(),
+  /**
+   * Campus view: highlight a building as a tap does (a second tap on it enters), or null to clear. Resolves false
+   * outside the campus view or for a building without indoor data. onCampusFocus reports it with via 'host'.
+   */
+  highlightBuilding: id => {
+    if (destroyed || !started || currentView !== 'campus') return false;
+    if (id == null) { setCampusFocus(null); return true; }
+    if (!campusBuildings.has(id)) return false;
+    setCampusFocus({ id, via: 'host' });
+    return true;
+  },
   getView: () => viewInfo(),
   destroy,
 };

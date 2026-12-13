@@ -133,7 +133,7 @@ export interface RoomInfo<O = OccupancyRecord> {
   occupancy: O | null;
 }
 
-export interface CampusFocus { buildingId: string; name: string; via: 'tap' | 'zoom' | 'return' }
+export interface CampusFocus { buildingId: string; name: string; via: 'tap' | 'zoom' | 'return' | 'host' }
 
 export type MapError =
   | { type: 'load-failed'; error: unknown }
@@ -207,6 +207,8 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   /** Host UI over the map changed size: re-read getInsets, keep the selected room visible. */
   refreshInsets(options?: { animate?: boolean }): void;
   clearSelection(): void;
+  /** Campus view: highlight a building as a tap does, or null to clear. False outside the campus view or for a building without indoor data. */
+  highlightBuilding(id: string | null): boolean;
   getView(): ViewInfo;
   destroy(): void;
 }

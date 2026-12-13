@@ -383,21 +383,46 @@ export function createBridge(deps) {
       return result(true);
     }),
 
+    // { room } (a room key) or { place } (a place id: building "A3T" or room "A3T/4F/402"; floors are not
+    // selectable). null clears the selection, room or building. A room is selected only on the floor being shown, a
+    // building only on the campus view (highlighted as a tap does). Not echoed as select.
     setSelection: guard(async args => {
-      if (args.room !== null && (typeof args.room !== 'string' || !ROOM_KEY.test(args.room))) fail('room must be "building/floor/number" or null');
+      const hasRoom = 'room' in args, hasPlace = 'place' in args;
+      if (hasRoom === hasPlace) fail('give either room or place');
+      let room, building;
+      if (hasRoom) {
+        if (args.room !== null && (typeof args.room !== 'string' || !ROOM_KEY.test(args.room))) fail('room must be "building/floor/number" or null');
+        room = args.room;
+      } else {
+        const p = args.place;
+        if (p !== null && (typeof p !== 'string' || !p || /\s/.test(p))) fail('place must be a place id or null');
+        if (p === null) room = null;
+        else if (!p.includes('/')) building = p;
+        else if (ROOM_KEY.test(p)) room = p;
+        else return result(false, 'unsupported-place');
+      }
       if (!map) return result(false, 'not-loaded');
-      if (args.room === null) {
+      const v = map.getView();
+      if (room === null) {
         if (selectedRoom !== null) expectedSelect = null;
         map.clearSelection();
         selectedRoom = null;
+        if (focusedBuilding !== null && v.view === 'campus') { focusedBuilding = null; map.highlightBuilding(null); }
+        return result(true);
+      }
+      if (building !== undefined) {
+        if (!floorsOf(building)) return result(false, 'unknown-building');
+        if (v.view !== 'campus') return result(false, 'not-visible');
+        const previous = focusedBuilding;
+        focusedBuilding = building; // the engine's onCampusFocus for it is then not a tap
+        if (!map.highlightBuilding(building)) { focusedBuilding = previous; return result(false, 'unknown-building'); }
         return result(true);
       }
       // Only highlights a room on the floor being shown; focusRoom is the one that moves the map.
-      const [building, floor] = args.room.split('/');
-      const v = map.getView();
-      if (v.view !== 'floor' || v.building !== building || v.floor !== floor) return result(false, 'not-visible');
-      expectedSelect = args.room;
-      const ok = await map.selectRoom(args.room, { animate: false });
+      const [b, floor] = room.split('/');
+      if (v.view !== 'floor' || v.building !== b || v.floor !== floor) return result(false, 'not-visible');
+      expectedSelect = room;
+      const ok = await map.selectRoom(room, { animate: false });
       if (!ok) { expectedSelect = undefined; return result(false, 'unknown-room'); }
       return result(true);
     }),

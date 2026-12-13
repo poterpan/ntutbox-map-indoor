@@ -112,6 +112,18 @@ try {
   await expectOk('configure', { colorScheme: 'light', locale: 'zh-Hant', insets: { top: 0, right: 0, bottom: 0, left: 0 } });
   await shot('1-campus');
 
+  // The app preselects the next class's building on the campus: highlighted like a tap, no select echo.
+  const selectsBefore = (await events()).filter(e => e.type === 'select').length;
+  await expectOk('setSelection', { place: 'A3T' });
+  await page.waitForTimeout(600);
+  const highlighted = await frame.locator('.label.selected-building').evaluateAll(els => els.map(e => e.textContent));
+  console.log('preselected building', JSON.stringify(highlighted));
+  if (highlighted.join() !== '三教') failures.push(`setSelection place A3T highlighted ${JSON.stringify(highlighted)}`);
+  if ((await events()).filter(e => e.type === 'select').length !== selectsBefore) failures.push('setSelection place echoed a select');
+  await mkdir(join(outDir, 'extra'), { recursive: true });
+  await shot(join('extra', 'campus-preselected-a3t'));
+  await expectOk('setSelection', { place: null });
+
   // A tap on a campus building selects it (select{building}).
   // (The label floats above the roof; a little lower is the building itself.)
   console.log('tap', JSON.stringify(await tapUntil('.label.building', 14, e => e.type === 'select' && e.building, 'campus select')));

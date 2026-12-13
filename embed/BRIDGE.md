@@ -99,7 +99,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
 | `resetHeading` | `{animated?=true}` | 使用者旋轉過（`view.rotated` 為 true）時轉回標準方向：單層正門朝下、校園北朝上，位置與縮放不變。落地後送 `view{rotated:false}`；沒旋轉時什麼都不做 | `not-loaded` |
 | `setOccupancy` | `{rooms: {[room]: "free"\|"soon"\|"busy"\|"unknown"} \| null}` | 只重新上色（房間集合改變時重建該棟幾何，視圖不動）；`null` 清除。地圖重建（configure）後會沿用 | — |
-| `setSelection` | `{room: string\|null}` | 只在目前顯示的那一層上標示選取，不移動地圖；`null` 清除。要移動用 `focusRoom` | `not-visible`（該間不在目前顯示的層） `unknown-room` `not-loaded` |
+| `setSelection` | `{room: string\|null}` 或 `{place: string\|null}`（二擇一） | 標示選取，不移動地圖；`null` 清除（教室與校園層的大樓都清）。`room`：只在目前顯示的那一層。`place`（v1 可選，地點 ID，與之後的 `focusPlace` 同一套）：棟 ID（`"A3T"`）在校園層把那棟標示成「點過一下」的樣子（再點一下就飛進去），教室 ID（`"A3T/4F/402"`）同 `room`；層 ID（`"A3T/4F"`）不能選。要移動用 `focusRoom`。指令設定的選取不回送 `select` | `not-visible`（不在對應的層級／樓層） `unknown-room` `unknown-building` `unsupported-place` `not-loaded` |
 | `dispose` | — | 停止繪圖、移除監聽、釋放 WebGL context。之後所有方法回 `{ok:false, code:"disposed"}` | — |
 
 `room` 鍵：`棟/層/門牌`（`A3T/5F/501`）；排課系統有、GIS 找不到位置的教室用 `棟/層/?代碼`，可以放進 `setOccupancy`
