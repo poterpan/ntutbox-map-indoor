@@ -34,6 +34,8 @@ const opts = {
   models: null,            // campusModelSource(): 3D building models replacing the white model where available
   chrome: true,            // false: no floor rail or compass (a host that has its own floor and heading controls)
   overviewPan: 'both',     // 'vertical': the floor overview only scrolls up and down (it is a list of floors)
+  ground: 'plate',         // campus ground: 'plate' (a rectangle under the campus), 'shadow' (only the shadows, on the
+                           // page background), 'none'
   showSelection: false,    // true: the selected room gets the layer's outline + tint (hosts without a room card on the map)
   colors: null,            // stage / campus white-model colours, merged over COLORS (a dark theme)
   palette: null,           // indoor palette, passed to the layer (IndoorPalette)
@@ -415,9 +417,18 @@ function badgeWidth() {
 
 // Keep the shadow-casting light (and its shadow frustum) centred on what is being looked at.
 // `y`: height of the shadow focus. The light comes from the south-east, high up.
-function aimSun(center, y = 0) {
+// `half`: half-size of the shadow frustum (m); the default covers one building, the campus needs more.
+const SHADOW_HALF = 130;
+function aimSun(center, y = 0, half = SHADOW_HALF) {
   sun.target.position.set(center.x, y, center.z);
   sun.position.set(center.x + 45, y + 80, center.z + 35);
+  const cam = sun.shadow.camera;
+  if (cam.right !== half) {
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.far = Math.max(300, 100 + 2 * half);
+    cam.updateProjectionMatrix();
+  }
 }
 
 function showOverview({ animate = true } = {}) {
@@ -598,17 +609,37 @@ function campusClickTargets() {
   return campusGroup.children.filter(m => m.userData.building);
 }
 
+const SHADOW_GROUND_OPACITY = .2;
+// The campus as framed and lit: every campus object except a shadow-only ground (it is endless on purpose).
+function campusFrameBox() {
+  const box = new THREE.Box3();
+  for (const o of campusGroup.children) if (!o.userData.shadowGround) box.expandByObject(o);
+  return box;
+}
+
 function buildCampus() {
   const main = campusFeatures();
   main.forEach(f => createCampusBuilding(f));
   const [x0, z0] = project([campusBounds.minLon, campusBounds.minLat]);
   const [x1, z1] = project([campusBounds.maxLon, campusBounds.maxLat]);
-  const groundMat = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, transparent: true });
-  campusMats.push({ m: groundMat, base: 1, kind: 'ground' });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(x1 - x0) + 35, Math.abs(z1 - z0) + 35).rotateX(-Math.PI / 2), groundMat);
-  ground.position.set((x0 + x1) / 2, -.08, (z0 + z1) / 2);
-  ground.receiveShadow = true;
-  campusGroup.add(ground);
+  if (opts.ground === 'plate') {
+    const groundMat = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, transparent: true });
+    campusMats.push({ m: groundMat, base: 1, kind: 'ground' });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(x1 - x0) + 35, Math.abs(z1 - z0) + 35).rotateX(-Math.PI / 2), groundMat);
+    ground.position.set((x0 + x1) / 2, -.08, (z0 + z1) / 2);
+    ground.receiveShadow = true;
+    campusGroup.add(ground);
+  } else if (opts.ground === 'shadow') {
+    // Only the shadows: a plane far larger than any campus view that draws nothing but shadow, so they fall on the
+    // page background itself (light or dark). Left out of the campus framing (campusFrameBox).
+    const shadowMat = new THREE.ShadowMaterial({ opacity: SHADOW_GROUND_OPACITY, transparent: true, depthWrite: false });
+    campusMats.push({ m: shadowMat, base: SHADOW_GROUND_OPACITY, kind: 'ground' });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2), shadowMat);
+    ground.position.set((x0 + x1) / 2, -.08, (z0 + z1) / 2);
+    ground.receiveShadow = true;
+    ground.userData.shadowGround = true;
+    campusGroup.add(ground);
+  }
   campusBuilt = true;
   campusBox = null;
   lastCampusBlend = null;
@@ -865,8 +896,10 @@ function showCampus({ animate = true, land = 'building' } = {}) {
   hoverFloor = null;
   endGesture(true);
   hideRoomSheet();
-  const box = new THREE.Box3().setFromObject(campusGroup);
-  aimSun(box.getCenter(new THREE.Vector3()), 0);
+  const box = campusFrameBox();
+  // A plate stops at the campus edge anyway; shadows on the page background must reach every building.
+  const size = box.getSize(new THREE.Vector3());
+  aimSun(box.getCenter(new THREE.Vector3()), 0, opts.ground === 'shadow' ? Math.max(SHADOW_HALF, Math.hypot(size.x, size.z) / 2 + 20) : SHADOW_HALF);
   present(null, null, animate);
   clickTargets = campusClickTargets();
   updateChrome();
@@ -1045,7 +1078,7 @@ function stepTween(now) {
 // Re-frame the current view (reset button, resize) without changing what is shown.
 function fitCurrent(animate) {
   if (currentView !== 'campus' && !layer.isLoaded(buildingId)) return; // still loading: start() frames it
-  if (currentView === 'campus') goToPose(computeFit(new THREE.Box3().setFromObject(campusGroup), 'campus'), animate);
+  if (currentView === 'campus') goToPose(computeFit(campusFrameBox(), 'campus'), animate);
   else if (currentView === 'stacked') goToPose(computeFit(layer.buildingBox(buildingId), 'stacked', { leftExtra: badgeWidth() + 4 }), animate);
   else goToPose(computeFit(layer.floorBox(buildingId, focusFloor), 'floor3d'), animate);
 }
@@ -1074,7 +1107,7 @@ function isNavigableView() {
 // Keep the content reachable: the view centre may not leave the floor's footprint / the campus.
 function clampTarget() {
   if (currentView !== 'campus' && !focusFloor) return;
-  const box = currentView === 'campus' ? (campusBox ??= new THREE.Box3().setFromObject(campusGroup)) : layer.floorBox(buildingId, focusFloor);
+  const box = currentView === 'campus' ? (campusBox ??= campusFrameBox()) : layer.floorBox(buildingId, focusFloor);
   if (!box) return;
   viewState.target.x = THREE.MathUtils.clamp(viewState.target.x, box.min.x, box.max.x);
   viewState.target.z = THREE.MathUtils.clamp(viewState.target.z, box.min.z, box.max.z);

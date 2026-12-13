@@ -170,6 +170,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   | 正門 | 正門 | 正门 | Entrance |
   | 大樓 | 資料的 `short`（三教） | `short` 逐字轉簡體（`embed/src/strings.js`，缺字保留繁體） | 資料的 `shortEn`；該棟沒有時退回 `short` |
 
+- 校園層沒有矩形底座：只畫建築陰影，落在頁面背景上（`ground:'shadow'`，淺色與深色都一樣）。
 - 整棟圖只能上下捲動與縮放，不能左右拖（它是一列樓層；縮放時保持水平置中）：`createIndoorMap({overviewPan:'vertical'})`。
 - 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
   無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；

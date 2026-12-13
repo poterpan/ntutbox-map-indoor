@@ -167,6 +167,9 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   chrome?: boolean;
   /** 'vertical': the floor overview only pans up and down (zooming keeps it centred horizontally). Default 'both'. */
   overviewPan?: 'both' | 'vertical';
+  /** Campus ground: 'plate' (default, a rectangle under the campus), 'shadow' (no ground, the buildings' shadows fall
+   *  on the page background), 'none'. */
+  ground?: 'plate' | 'shadow' | 'none';
   /** Draw the selected room (the layer's outline + tint). Default false: the course site shows a card instead. */
   showSelection?: boolean;
   /** Stage and campus white-model colours (hex), merged over the defaults: a dark theme. */
