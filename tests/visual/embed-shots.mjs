@@ -634,7 +634,7 @@ try {
     await p4.waitForTimeout(1200);
     await pshot('3-focusPlace-point');
     const pin = (await visible('.label.marker-target'))[0];
-    if (!pin || Math.hypot(pin.x - (W - R) / 2, pin.y + 18 - H / 2) > 10) failures.push(`focusPlace point: the pin is at ${JSON.stringify(pin)}`);
+    if (!pin || Math.hypot(pin.x - (W - R) / 2, pin.y + 14 - H / 2) > 8) failures.push(`focusPlace point: the pin is at ${JSON.stringify(pin)}`);
 
     // The app's case (main gate, a bottom panel over half the map): centred in the visible area above the panel, not
     // zoomed in too far, and no building highlighted by the framing.
@@ -649,8 +649,8 @@ try {
     const picked = await visible('.label.selected-building');
     const gateSelects = got.slice(beforeGate).filter(e => e.type === 'select' && e.building);
     console.log('gate with a bottom panel: pin', JSON.stringify(gate), 'visible centre', W / 2, (H - 215) / 2, 'highlighted', JSON.stringify(picked.map(l => l.text)));
-    // The pin stands on its point: its head (22 px) is 7 px above it, so the head's centre is 18 px above the point.
-    if (!gate || Math.abs(gate.x - W / 2) > 8 || Math.abs(gate.y + 18 - (H - 215) / 2) > 8) failures.push(`focusPlace point with a bottom panel: pin at ${JSON.stringify(gate)}`);
+    // The pin (28 px tall) stands on its point: its box centre is 14 px above the tip.
+    if (!gate || Math.abs(gate.x - W / 2) > 6 || Math.abs(gate.y + 14 - (H - 215) / 2) > 6) failures.push(`focusPlace point with a bottom panel: pin at ${JSON.stringify(gate)}`);
     if (picked.length || gateSelects.length) failures.push(`focusPlace point highlighted a building: ${JSON.stringify({ picked: picked.map(l => l.text), gateSelects })}`);
     await pok('setMarkers', { group: 'gate', markers: null });
     await pok('configure', { insets: { top: 0, right: R, bottom: 0, left: 0 } });
@@ -661,6 +661,13 @@ try {
     await pok('setMarkers', { group: 'search', markers: [{ id: 'r', place: 'CB/4F/402', style: 'result' }] });
     await p4.waitForTimeout(1500);
     await pshot('4-focusPlace-CB-4F-402');
+    // The pin on a space of a single floor (the found room): its tip on the room, at the visible centre after focusPlace.
+    await pok('setMarkers', { group: 'found', markers: [{ id: 't', place: 'CB/4F/402', style: 'target' }] });
+    await p4.waitForTimeout(600);
+    await pshot('6-target-on-space-CB-4F-402');
+    const onSpace = (await visible('.label.marker-target'))[0];
+    if (!onSpace || Math.hypot(onSpace.x - (W - R) / 2, onSpace.y + 14 - H / 2) > 12) failures.push(`target pin on CB/4F/402 at ${JSON.stringify(onSpace)}`);
+    await pok('setMarkers', { group: 'found', markers: null });
     const lastView = got.filter(e => e.type === 'view').at(-1);
     if (lastView?.building !== 'CB' || lastView?.floor !== '4F') failures.push(`focusPlace CB/4F/402 ended at ${JSON.stringify(lastView)}`);
     if (got.slice(before).some(e => e.type === 'select' && e.place)) failures.push('focusPlace echoed a select');
