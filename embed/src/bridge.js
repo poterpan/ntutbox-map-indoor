@@ -298,7 +298,7 @@ export function createBridge(deps) {
     }
   }
 
-  // Place IDs (PLACES-DESIGN §3.2): "A3T" building, "A3T/4F" floor, "A3T/4F/402" / "CB/3F/301#2" / "GH/1F/~…"
+  // Place IDs, the same as campus/v1 places.json: "A3T" building, "A3T/4F" floor, "A3T/4F/402" / "CB/3F/301#2" / "GH/1F/~…"
   // space (campus spaceId), or { at: [x, y], building?, floor? } a point in the campus data frame (planar cm, the
   // frame of the geometry). "poi:…" are resolved by the app from places.json (to a space or a point).
   function parsePlace(p) {
