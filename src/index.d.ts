@@ -131,6 +131,10 @@ export interface RoomInfo<O = OccupancyRecord> {
   status: RoomStatus;
   /** The host's record for this room, as passed in occupancy. */
   occupancy: O | null;
+  /** GIS spaceId of the space (campus `id`). */
+  spaceId?: string | null;
+  /** Space class ('classroom' for classrooms). */
+  cls?: string;
 }
 
 export interface CampusFocus { buildingId: string; name: string; via: 'tap' | 'zoom' | 'return' | 'host' }
@@ -175,6 +179,10 @@ export interface IndoorMapOptions<O extends HasStatus = OccupancyRecord> {
   floorOverscan?: number | null;
   /** Single floor framing: 'slab' (default, the floor slab, often the whole building footprint) or 'spaces' (the floor's own spaces). */
   floorFit?: 'slab' | 'spaces';
+  /** Layer hook: which spaces get a key (selectable, highlightable, focusable). Default: classrooms. */
+  selectable?: ((space: SpaceInfo) => boolean) | null;
+  /** Which selectable spaces a tap selects (null: all); read on every tap. */
+  canTapSelect?: ((space: SpaceInfo) => boolean) | null;
   /** Labels on screen keep their place against labels that just appeared (no hide-and-show flicker while zooming). Default false. */
   stickyLabels?: boolean;
   /** 'available-first': free / soon room numbers win over busy ones; a number that does not fit is tried at 80 % before it is hidden. Default 'default'. */
@@ -216,6 +224,14 @@ export interface IndoorMap<O extends HasStatus = OccupancyRecord> {
   resetView(): void;
   /** Turn back to the canonical heading (entrance down on a floor, north up on the campus), keeping position and zoom. */
   resetHeading(options?: { animate?: boolean }): void;
+  /** Markers drawn where their place is on the current level (campus: on the building or point; overview / floor: on the space or floor). */
+  setMarkers(list: Array<{ id: string; style: 'target' | 'sequence' | 'result' | 'muted'; label?: string; building?: string | null; floor?: string | null; spaceId?: string | null; at?: [number, number] | null }> | null): void;
+  /** Key of a loaded building's space by its GIS spaceId, or null. */
+  spaceKey(buildingId: string, spaceId: string): string | null;
+  /** Campus view centred on a ground point (source coordinates). */
+  focusPoint(at: [number, number], options?: { animate?: boolean }): Promise<boolean>;
+  /** Campus view framing these buildings and ground points (source coordinates). */
+  fitCampus(spec: { buildings?: string[]; points?: [number, number][] }, options?: { animate?: boolean }): Promise<boolean>;
   /** Standard view of the current level for the current insets: campus whole, overview at its fit keeping the floor now in the middle (overviewFit 'width'), single floor whole and entrance down; a selected room stays in view. False if refused (flying, not started). */
   refit(options?: { animate?: boolean }): Promise<boolean>;
   /** Host UI over the map changed size: re-read getInsets, keep the selected room visible. */

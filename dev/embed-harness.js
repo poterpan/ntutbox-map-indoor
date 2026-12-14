@@ -26,6 +26,8 @@ addEventListener('message', e => {
   line('event', `← ${JSON.stringify(msg)}`);
 });
 
+// "x,y" (two numbers) is a point in the campus data frame; anything else a place id.
+const placeArg = s => (/^-?\d+(\.\d+)?\s*[ ;]\s*-?\d+(\.\d+)?$/.test(s) ? { at: s.split(/[ ;]+/).map(Number) } : s);
 const insets = () => ({ top: +$('inTop').value || 0, right: +$('inRight').value || 0, bottom: +$('inBottom').value || 0, left: +$('inLeft').value || 0 });
 const animated = () => $('animated').checked;
 
@@ -44,7 +46,17 @@ function drawCover() {
 $('showCover').addEventListener('change', drawCover);
 
 const CALLS = {
-  configure: () => ['configure', { colorScheme: $('scheme').value, locale: $('locale').value, floorBadge: $('floorBadge').value, insets: insets() }],
+  configure: () => ['configure', { colorScheme: $('scheme').value, locale: $('locale').value, floorBadge: $('floorBadge').value, selectable: $('selectable').value, insets: insets() }],
+  focusPlace: () => ['focusPlace', { place: placeArg($('focusPlace').value.trim()), animated: animated() }],
+  fitPlaces: () => ['fitPlaces', { places: $('fitPlaces').value.split(',').map(s => placeArg(s.trim())), animated: animated() }],
+  // Two classes in sequence and a point outdoors near 三教 (campus data frame, planar cm).
+  markersDemo: () => ['setMarkers', { group: 'demo', markers: [
+    { id: 'c1', place: 'HR', style: 'sequence', label: '1' },
+    { id: 'c2', place: 'A3T/4F/402', style: 'sequence', label: '2' },
+    { id: 'done', place: 'CB', style: 'muted', label: '0' },
+    { id: 'gate', place: { at: [113000, 20000] }, style: 'target' },
+  ] }],
+  markersClear: () => ['setMarkers', { group: 'demo', markers: null }],
   showCampus: () => ['showCampus', { animated: animated() }],
   showBuilding: () => ['showBuilding', { building: $('building').value.trim(), floor: $('floor').value.trim() || null, animated: animated() }],
   focusRoom: () => ['focusRoom', { room: $('room').value.trim(), animated: animated() }],

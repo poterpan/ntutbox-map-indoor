@@ -39,6 +39,15 @@ const initialConfig = {
   insets: { top: 0, right: 0, bottom: 0, left: 0 },
   floorBadge: 'counts',
   facilityStyle: 'full',
+  selectable: 'classrooms',
+};
+
+// Which spaces a tap selects (configure selectable), read on every tap: no rebuild when the app switches modes.
+// Every drawn space has a key (layer selectable: all), so focusPlace / setMarkers reach any of them.
+const TAP_SELECTABLE = {
+  classrooms: space => space.cls === 'classroom',
+  named: space => space.cls === 'classroom' || (!!space.type && space.cls !== 'corridor'),
+  all: () => true,
 };
 
 function applyDocument(config) {
@@ -66,6 +75,8 @@ function optionsFor(config, data) {
     floorOverscan: 1,        // a single floor opens whole (the app's floor list covers the right edge)
     floorFit: 'spaces',      // framed on the floor's own spaces; the building footprint is only background
     stickyLabels: true,      // no label flickers out and back in while zooming
+    selectable: () => true,  // every space can be focused and highlighted (focusPlace); taps are filtered below
+    canTapSelect: space => (TAP_SELECTABLE[bridge.config.selectable] ?? TAP_SELECTABLE.classrooms)(space),
     roomLabels: 'available-first', // free / soon room numbers first, shrunk to 80 % before hidden (no effect without a timetable but the shrink)
     ground: (!IN_APP && new URLSearchParams(location.search).get('ground')) || 'shadow', // no rectangle under the campus; shadows fall on the page background (?ground= outside the app: comparisons)
     debug: !IN_APP && new URLSearchParams(location.search).has('debug'), // dev only: engine tuning panel, window.__indoorDebug

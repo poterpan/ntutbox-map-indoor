@@ -93,7 +93,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 | 方法 | 參數 | 行為 | `ok:false` 的 code |
 |---|---|---|---|
-| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name", facilityStyle?:"full"\|"muted"}` | 可重複呼叫，只改有給的欄位。`facilityStyle`（v1 可選，`"full"`｜`"muted"`，預設 full）：設施圖示的強調程度，muted 給空教室模式（標準取景時圖示縮成約 80%，顏色與不透明度不變，放大到 1.5 倍時漸變回完整大小），不重建地圖。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
+| `configure` | `{colorScheme?:"light"\|"dark", locale?:"zh-Hant"\|"zh-Hans"\|"en", insets?:{top,right,bottom,left}, floorBadge?:"counts"\|"name", facilityStyle?:"full"\|"muted", selectable?:"classrooms"\|"named"\|"all"}` | 可重複呼叫，只改有給的欄位。`selectable`（v1 可選，`"classrooms"`｜`"named"`｜`"all"`，預設 classrooms）：點一下能選取哪些空間（空教室模式只有教室；找地點模式用 named＝有名稱的空間），不重建地圖、不改視角。`facilityStyle`（v1 可選，`"full"`｜`"muted"`，預設 full）：設施圖示的強調程度，muted 給空教室模式（標準取景時圖示縮成約 80%，顏色與不透明度不變，放大到 1.5 倍時漸變回完整大小），不重建地圖。`floorBadge`（v1 可選，預設 `counts`）：整棟圖的樓層徽章顯示「4F · 5/12 沒排課」或只有「4F」（面板已列數字時用 `name`；舊版頁面不認得這個欄位，會照常顯示數字）。insets（px，原生面板蓋住的範圍）只重新取景；色彩模式、語系或 `floorBadge` 改變會重建地圖，停在原本的視圖、樓層與選取（不送事件，App 已知道狀態） | `mount-failed` |
 | `showCampus` | `{animated?=true, frame?: "building"\|"campus"}` | 校園層。`frame`（v1 可選）：`"building"`（預設）落在剛離開的那棟、拉近，跟手勢縮小退出一樣；`"campus"` 取景整個校園（扣 insets、留 16 px），給「‹ 全校」這類明確回全校的按鈕；已在校園層時給 `"campus"` 會重新取景全校 | `not-loaded` `busy` |
 | `showBuilding` | `{building, floor?: string\|null, scrollTo?: string, animated?=true}` | `floor` 省略或 `null`＝整棟爆炸圖，否則單層。整棟圖以寬度取景（高樓超出部分上下捲動）；`scrollTo`（v1 可選，樓層 ID）把該層捲到可見區中央，沒給就是 1F（沒有 1F 時最低一層），捲動範圍會被兩端夾住；已在整棟圖時給 `scrollTo` 就只捲動 | `unknown-building` `unknown-floor` `not-loaded` `busy` |
 | `focusRoom` | `{room, animated?=true}` | 飛到該層、選取該間，落地後把它平移到可見區正中央（扣掉 insets）。`room` 為 `棟/層/門牌` | `unknown-building` `unknown-floor` `unknown-room`（已飛到該層，但地圖上沒有這間的多邊形） `not-loaded` `busy` |
@@ -101,6 +101,9 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 | `resetHeading` | `{animated?=true}` | 使用者旋轉過（`view.rotated` 為 true）時轉回標準方向：單層正門朝下、校園北朝上，位置與縮放不變。落地後送 `view{rotated:false}`；沒旋轉時什麼都不做 | `not-loaded` |
 | `setOccupancy` | `{rooms: {[room]: "free"\|"soon"\|"busy"\|"unknown"} \| null}` | 只重新上色（房間集合改變時重建該棟幾何，視圖不動）；`null` 清除。地圖重建（configure）後會沿用 | — |
 | `setSelection` | `{room: string\|null}` 或 `{place: string\|null}`（二擇一） | 標示選取，不移動地圖；`null` 清除（教室與校園層的大樓都清）。`room`：只在目前顯示的那一層。`place`（v1 可選，地點 ID，與之後的 `focusPlace` 同一套）：棟 ID（`"A3T"`）在校園層把那棟標示成「點過一下」的樣子（再點一下就飛進去），教室 ID（`"A3T/4F/402"`）同 `room`；層 ID（`"A3T/4F"`）不能選。要移動用 `focusRoom`。指令設定的選取不回送 `select` | `not-visible`（不在對應的層級／樓層） `unknown-room` `unknown-building` `unsupported-place` `not-loaded` |
+| `focusPlace` | `{place, animated?=true}` | （v1 可選，見下「地點」）棟→整棟、層→單層、空間→飛到該層並選取、置中（研究室等非教室空間也可以；不回送 select）；戶外點 `{at}`→校園層以它為中心；`{at, building, floor}`→該層 | `unknown-place`（附 `places`）`not-loaded` `busy` |
+| `fitPlaces` | `{places:[…], animated?=true}` | （v1 可選）能容納全部地點的最小層級：同一層→單層；同一棟→整棟圖，捲到第一個地點的樓層；跨棟或有戶外點→校園層框住那幾棟與點（扣 insets） | `unknown-place`（附 `places` 列出是哪幾個）`not-loaded` `busy` |
+| `setMarkers` | `{group?="default", markers:[{id, place, style, label?}] \| null}` | （v1 可選）整組取代該 group 的標記，`null` 清除；各 group 互相獨立，也獨立於 occupancy 與選取，configure 重建後沿用。`style`：`target`（大頭針，主要目標）、`sequence`（帶 `label` 的序號圓，我的課的第幾堂）、`result`（小圓點，其他搜尋結果）、`muted`（灰色序號圓，上過的課）。`label` 最多 3 字，只放序號，不放文字。每個層級標在地點所在處：校園層標在建築上（同一棟多個合併成一個，序號以 · 相接，否則顯示數量）或戶外點；整棟圖標在該空間／樓層上；單層標在該層的空間或點上；同一個地點被多個 group 標記時只畫最重要的一個（target＞sequence＞result＞muted）。不畫路線、不畫資訊卡 | `unknown-place`（附 `places`）`too-many`（全部 group 合計上限 200） |
 | `dispose` | — | 停止繪圖、移除監聽、釋放 WebGL context。之後所有方法回 `{ok:false, code:"disposed"}` | — |
 
 `room` 鍵：`棟/層/門牌`（`A3T/5F/501`）；排課系統有、GIS 找不到位置的教室用 `棟/層/?代碼`，可以放進 `setOccupancy`
@@ -118,9 +121,9 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
 
 | type | 欄位 | 時機 |
 |---|---|---|
-| `ready` | `bundleVersion, engineVersion, bridgeMajor` | 頁面載入、畫出第一幀後一次，不等資料（見下） |
+| `ready` | `bundleVersion, engineVersion, bridgeMajor, bridgeMinor, capabilities` | 頁面載入、畫出第一幀後一次，不等資料（見下）。`capabilities` 列出 v1 之後新增、本頁支援的方法與參數（見下「能力」） |
 | `view` | `level:"campus"\|"building"\|"floor"`，`building`（非校園時），`floor`（單層時），`rotated: bool` | 層級、大樓、樓層或旋轉狀態改變，不論是使用者手勢（縮放進出、點樓層、點空白退回、雙指旋轉）還是指令造成；相同內容不重送。第一個 `view` 也代表資料已到齊、地圖畫好 |
-| `select` | `room: string\|null, building: string\|null` | 使用者造成的選取改變。使用者點到教室（`{room, building}`）；選取消失（`{room:null, building:null}`：點掉，或因換層、回整棟、回校園而清掉，不論是手勢還是指令造成）；校園層被標示的大樓改變（`{room:null, building}`：點一下、放大到「準備進入」、從大樓退回校園時落在原本那棟） |
+| `select` | `room: string\|null, building: string\|null, place: string\|null` | 使用者造成的選取改變。使用者點到教室（`{room, building}`）；選取消失（`{room:null, building:null}`：點掉，或因換層、回整棟、回校園而清掉，不論是手勢還是指令造成）；校園層被標示的大樓改變（`{room:null, building}`：點一下、放大到「準備進入」、從大樓退回校園時落在原本那棟） |
 | `error` | `code, message, fatal` | 見錯誤碼表 |
 
 - **指令直接造成的選取不回送 `select`**（`focusRoom`、`setSelection` 的選取與清除、重建後恢復選取）：App 自己發的指令，它已經知道。
@@ -128,6 +131,7 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   `setOccupancy` 後選取仍在也不重送。
 - `rotated`：單層偏離「正門朝下」、或校園偏離「北朝上」超過約 2°。整棟圖不能旋轉，永遠 false。飛行中維持原值，
   不會在換層時閃一下。App 照 Apple 地圖的做法，只在 `rotated` 為 true 時顯示指北針按鈕，按了呼叫 `resetHeading`。
+- `select` 另帶 `place`：被點空間的 campus spaceId（教室以外的空間也有；`room` 只有教室才填，其他是 `null`）。App 一律改用 `place`。
 - 校園層：第一次點大樓只標示（送 `select{building}`），再點同一棟才飛進去（送 `view{level:"building"}`）。
 
 **啟動時序**
@@ -143,6 +147,21 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
    - 處理或繪製資料時的例外（資料格式異常，不是版本壞了）→ `error{code:"data-error", fatal:false}`。
 5. `ready` 之前任何未捕捉的例外 → `error{code:"script-error", fatal:true}`；之後的 → `fatal:false`。
    腳本根本沒載入（檔案壞、語法錯）→ 什麼都不送，8 秒逾時退回。
+
+### 地點（focusPlace、fitPlaces、setMarkers 的 `place`）
+
+與 campus/v1 的 places.json 同一套 ID：
+- 棟 `"A3T"`、層 `"A3T/4F"`、空間＝campus spaceId 原樣（`"A3T/4F/402"`、`"CB/3F/301#2"`、`"GH/1F/~…"`）。
+- 點 `{at:[x, y], building?, floor?}`：**EPSG:3826（TWD97）相對 buildings.json `frame.origin` 的公分**，x 向東、y 向北，
+  跟 `indoor/*.json` 幾何的 `g`、places.json 的位置同一套（campus/v1 一律整數公分；頁面也接受小數）。例：原點東 1130 m、北 200 m＝`[113000, 20000]`。
+- `poi:…` 由 App 查 places.json 換成空間或點再傳進來；頁面不讀 places.json，直接給 `poi:` 會回 `unknown-place`。
+
+### 能力（ready 的 `capabilities`、`bridgeMinor`）
+
+`bridgeMinor` 目前是 2。`capabilities`：`focusPlace` `fitPlaces` `markers` `markers.target` `markers.sequence` `markers.result`
+`markers.muted` `selectable` `select.place` `refit` `resetHeading` `showBuilding.scrollTo` `showCampus.frame` `setSelection.place`
+`configure.floorBadge` `configure.facilityStyle`。App 呼叫前先查；沒有的就退回 v1 的做法（focusPlace → focusRoom／showBuilding），
+不把該版本標壞。舊頁面沒有這兩個欄位，視為 `[]`。
 
 ### 錯誤碼
 
@@ -177,6 +196,8 @@ bundles/<bundle_version>/<path>       不可變；index.html、assets/…
   進入整棟一律以該棟重新取景，不沿用它在校園層的位置。
 - 取景（校園、整棟、單層）都扣掉 insets 再留 16 px（`fitMargin`）；單層開場就是整層（`floorOverscan:1`）。
   單層以「該層自己的空間」取景（`floorFit:'spaces'`）：樓板常是整棟的建物輪廓（綜科上層樓遠小於它），只當背景參考。
+- 研究室、辦公室等只標門牌，不標名稱（使用者的隱私決定）：頁面上的房號只來自 GIS 的門牌 `n`，空間名稱 `t` 不會畫到任何層級
+  （只用來分設施類別與 `selectable:"named"` 的判斷）。e2e 檢查綜科 4F 畫面上沒有門牌以外的文字。
 - 單層的設施只畫小圖示、沒有文字（不用翻譯）：樓梯、電梯、廁所、飲水、餐飲與商店五類，其他設施不標。
   無障礙電梯與無障礙／親子廁所在圖示右上角加一個輪椅小記號。歸類靠 GIS 代碼加名稱關鍵字（`embed/src/facilities.js`；
   `node embed/scripts/facilities-report.mjs` 列出每類實際比對到的名稱）。同一層、同一類、中心相距 8 m 內（連鎖）的設施合併成一個圖示，放在群組中心，群組裡有一處無障礙就帶記號
