@@ -450,8 +450,9 @@ function markerLabels() {
   if (!markers.length) return [];
   const out = [];
   if (currentView === 'campus' || campusBlend > .01) {
-    const byBuilding = new Map();
-    for (const mk of markers) {
+    const byBuilding = new Map(), seenAt = new Set();
+    for (const mk of [...markers].sort((a, c) => MARKER_RANK[a.style] - MARKER_RANK[c.style])) {
+      if (mk.at && !mk.building) { const k = mk.at.join(','); if (seenAt.has(k)) continue; seenAt.add(k); }
       if (mk.building) {
         if (!byBuilding.has(mk.building)) byBuilding.set(mk.building, []);
         byBuilding.get(mk.building).push(mk);
@@ -478,8 +479,14 @@ function markerLabels() {
     }
   }
   if (currentView !== 'campus' && campusBlend < .99 && !layer.animating) {
-    for (const mk of markers) {
-      if (mk.building !== buildingId) continue;
+    // One marker per place: a space marked by several groups (a search result that is also the target) shows the
+    // most important style only (target > sequence > result > muted).
+    const seen = new Set();
+    const ordered = markers.filter(m => m.building === buildingId).sort((a, c) => MARKER_RANK[a.style] - MARKER_RANK[c.style]);
+    for (const mk of ordered) {
+      const placeKey = mk.spaceId ?? (mk.at ? `${mk.floor}@${mk.at.join(',')}` : `floor:${mk.floor}`);
+      if (seen.has(placeKey)) continue;
+      seen.add(placeKey);
       let pos = null;
       if (mk.spaceId && (currentView === 'stacked' || mk.floor === focusFloor)) {
         const key = spaceKeyOf(mk.building, mk.spaceId);

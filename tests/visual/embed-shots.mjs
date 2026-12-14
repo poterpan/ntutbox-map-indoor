@@ -667,6 +667,9 @@ try {
     await pshot('6-target-on-space-CB-4F-402');
     const onSpace = (await visible('.label.marker-target'))[0];
     if (!onSpace || Math.hypot(onSpace.x - (W - R) / 2, onSpace.y + 14 - H / 2) > 12) failures.push(`target pin on CB/4F/402 at ${JSON.stringify(onSpace)}`);
+    // The same room is also a search result (group 'search'): one marker per place, the pin wins.
+    const resultsThere = (await visible('.label.marker-result')).length;
+    if (resultsThere) failures.push(`CB/4F/402 shows a result dot under its target pin (${resultsThere})`);
     await pok('setMarkers', { group: 'found', markers: null });
     const lastView = got.filter(e => e.type === 'view').at(-1);
     if (lastView?.building !== 'CB' || lastView?.floor !== '4F') failures.push(`focusPlace CB/4F/402 ended at ${JSON.stringify(lastView)}`);
